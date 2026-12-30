@@ -15,7 +15,7 @@
     <div class="purse"><span class="coin gold"></span><b id="gold">0</b><small>Gold</small></div>
     <div class="purse"><span class="coin wood"></span><b id="wood">0</b><small>Timber</small></div>
     <div class="purse"><span class="coin blood"></span><b id="blood">0</b><small>Blood</small></div>
-    <div class="purse" id="popbox"><span class="coin pop"></span><b id="pop">0</b><small>Followers</small></div>
+    <div class="purse" id="popbox" title="Followers (L)"><span class="coin pop"></span><b id="pop">0</b><small>Followers</small></div>
     <div id="day"><canvas id="dial" width="96" height="48"></canvas><span id="daytext"></span></div>
     <div id="rivals"></div>
     <button id="menu" class="plain">Menu</button>
@@ -24,7 +24,13 @@
   <aside id="left">
     <button id="lord" class="plain"><canvas width="96" height="96"></canvas><i><u></u></i><span>The Lord</span><kbd>Q</kbd></button>
     <button id="idle" class="plain" hidden><b></b> <span></span> <kbd>W</kbd></button>
+    <button id="followers" class="plain">All followers <kbd>L</kbd></button>
     <ol id="goals"></ol>
+  </aside>
+
+  <aside id="roster" hidden aria-label="All followers">
+    <header><h2>Followers</h2><span id="rostercount"></span><button id="rosterclose" class="plain" aria-label="Close the list">Close</button></header>
+    <div id="rows"></div>
   </aside>
 
   <div id="notes" aria-live="polite"></div>
@@ -50,8 +56,8 @@
       <label><input type="radio" name="level" value="1" checked><span>Watchful</span></label>
       <label><input type="radio" name="level" value="2"><span>Merciless</span></label>
     </fieldset>
-    <button id="begin" class="grand">Begin the conquest</button>
-    <div class="row"><button id="howto" class="plain">How to play</button><button id="opts" class="plain">Sound and speed</button></div>
+    <div class="row"><button id="continue" class="grand" hidden>Continue</button><button id="begin" class="grand">Begin the conquest</button></div>
+    <div class="row"><button id="loads" class="plain">Saved games</button><button id="howto" class="plain">How to play</button><button id="opts" class="plain">Sound and speed</button></div>
   </nav>
 </div>
 
@@ -59,9 +65,11 @@
   <div class="page">
     <h2>Paused</h2>
     <button id="resume" class="grand">Return to the war</button>
+    <button id="keepgame" class="plain">Save game</button>
+    <button id="loads2" class="plain">Saved games</button>
     <button id="howto2" class="plain">How to play</button>
     <button id="opts2" class="plain">Sound and speed</button>
-    <button id="quit" class="plain">Abandon this war</button>
+    <button id="quit" class="plain">Leave to the title</button>
   </div>
 </div>
 
@@ -73,9 +81,9 @@
         <p>You rule the vampires of Nocturne. Take all sixteen lands. If your Citadel falls, you lose.</p>
         <p><b>Lands.</b> Every land has an altar. Stand fighters beside it until the ring closes, and the land is yours. An enemy tower or seat must fall first.</p>
         <p><b>Gold and timber</b> come from thralls. Select them, then right-click a mine or a tree. Lands you hold also pay you.</p>
-        <p><b>Blood</b> comes from killing. Blood Knights, the Sanctum and the Lord's arts all drink it.</p>
+        <p><b>Blood</b> comes from killing. Deer and wild boar are the easy way: right-click one with fighters, and they hunt on through the herd. Herds grow back.</p>
         <p><b>The peoples</b> all hate you. Dwarves and elves are at war, humans and dwarves are friends and send each other help, and humans leave the elves alone.</p>
-        <p><b>Repairs.</b> Right-click a damaged building with thralls. More thralls work faster, but mending is slow while it is being hit.</p>
+        <p><b>Wounds and repairs.</b> Followers heal on land you hold, once out of the fight. For a damaged building, select it and press T: the closest thrall mends it, then goes back to its work.</p>
         <p><b>Night</b> makes your fighters stronger; daylight weakens them. Build by day and march at dusk.</p>
         <p><b>Lairs</b> of trolls, werewolves and the dragon look empty beside a rival's army. They are not. Bring many fighters, and the Lord.</p>
       </div>
@@ -84,8 +92,10 @@
         <dt>Double click</dt><dd>Select all of a kind in view</dd>
         <dt>Right click</dt><dd>Move, attack, gather, build</dd>
         <dt>Z X C V, B N M</dt><dd>The buttons at the lower right</dd>
+        <dt>T</dt><dd>Repair the selected building</dd>
         <dt>F, then R</dt><dd>Move a building, and turn it</dd>
         <dt>A, S, H</dt><dd>Attack-march, stop, hold</dd>
+        <dt>L</dt><dd>List all followers and what they do</dd>
         <dt>Q, W, E</dt><dd>The Lord, idle thrall, all fighters</dd>
         <dt>Shift or Ctrl + 1 to 9</dt><dd>Keep a group</dd>
         <dt>1 to 9</dt><dd>Call it; twice to look at it</dd>
@@ -93,9 +103,22 @@
         <dt>, and . or Shift + middle drag</dt><dd>Turn the view; Home faces north</dd>
         <dt>Wheel</dt><dd>Zoom</dd>
         <dt>Space</dt><dd>Go to the last alarm</dd>
+        <dt>Ctrl + S</dt><dd>Save</dd>
         <dt>Escape</dt><dd>Cancel, or pause</dd>
       </dl>
     </div>
+    <button class="grand close">Close</button>
+  </div>
+</div>
+
+<div id="saves" class="sheet veil" hidden>
+  <div class="page">
+    <h2>Saved games</h2>
+    <p class="quiet">Saves are kept in this browser, and an autosave is made every minute. Clearing the browser's data removes them, so keep a backup file of the wars you care for.</p>
+    <ul id="savelist"></ul>
+    <p id="nosaves" class="quiet">Nothing is saved yet.</p>
+    <p id="savetext" aria-live="polite"></p>
+    <div class="row"><button id="savenow" class="plain">Save now</button><button id="backup" class="plain">Back up all to a file</button><button id="restore" class="plain">Restore from a file</button><input id="pickfile" type="file" accept=".json,application/json" hidden></div>
     <button class="grand close">Close</button>
   </div>
 </div>

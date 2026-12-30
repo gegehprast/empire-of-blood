@@ -1,0 +1,37 @@
+namespace empire.save_tests
+
+priv fn rigs() -> Vec<empire.figures.Rig> { [] }
+priv fn play(mut t: empire.table.Table, seconds: u64) { for _ in 0..seconds * 20 { empire.sim.tick(mut t.w); if t.w.ticks % 40 == 0 { empire.mind.think(mut t.w, 0) }; t.w.events.clear() } }
+
+test "a game read back is the game that was written" {
+    let t = empire.table.Table.new(7, 1, rigs())
+    play(mut t, 240)
+    t.groups[3] = [empire.sim.Mark.Unit(t.w.sides[0].lord)]
+    let text = empire.save.write(mut t)
+    let .Some(q) = empire.save.read(text, rigs()) else { assert false; return }
+    assert q.w.units.len() == t.w.units.len() && q.w.houses.len() == t.w.houses.len()
+    for i in 0..t.w.units.len() { assert q.w.units[i].x == t.w.units[i].x && q.w.units[i].hp == t.w.units[i].hp && q.w.units[i].order == t.w.units[i].order }
+    // The running game leaves this hint for walkers stale beside cleared rocks; reading works it out anew.
+    for i in 0..192 * 192 { empire.sim.hem(mut t.w, i) }
+    assert q.w.ground.wall == t.w.ground.wall && q.w.rooted == t.w.rooted && q.w.site == t.w.site && q.w.tight == t.w.tight
+    assert q.w.seen == t.w.seen && q.w.ground.props.len() == t.w.ground.props.len()
+    assert q.groups[3] == t.groups[3]
+    // Writing it again gives the same text but for the dice.
+    let again = empire.save.write(mut q)
+    assert again.len() > text.len() - 24 && again.len() < text.len() + 24
+    // And the war goes on.
+    play(mut q, 60)
+    assert q.w.ticks == t.w.ticks + 1200 && q.w.over == 0
+}
+
+test "what is no save, or a damaged one, is refused" {
+    let t = empire.table.Table.new(7, 1, rigs())
+    let text = empire.save.write(mut t)
+    assert empire.save.read("", rigs()).is_none()
+    assert empire.save.read("{\"version\":1}", rigs()).is_none()
+    assert empire.save.read(text[0..text.len() / 2], rigs()).is_none()
+    assert empire.save.read(text.replace("\"version\":1", "\"version\":999"), rigs()).is_none()
+    assert empire.save.read(text.replace("\"kind\":6,", "\"kind\":600,"), rigs()).is_none()
+    assert empire.save.read(text.replace("\"burnt\"", "\"mislaid\""), rigs()).is_none()
+    assert empire.save.read(text, rigs()).is_some()
+}

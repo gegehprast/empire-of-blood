@@ -2,7 +2,7 @@ namespace empire.mind
 
 // How the rivals plan, and when the beasts come down from their lairs.
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Mind {
     /// House under attack, plus one, and how long the fear of it lasts.
     pub siege: u64 = 0, pub fear: f32 = 0.0
@@ -44,13 +44,14 @@ pub fn think(mut w: empire.sim.World, s: u64) {
     let builders: u64 = 0
     let diggers: u64 = 0
     let axes: u64 = 0
+    let heavies: u64 = 0
     for i in 0..w.units.len() {
         let u = w.units[i]
         if u.life != .Alive || u.owner != s { continue }
         if empire.lore.unit(u.kind).works {
             workers.push(i)
             match u.order { .Raise => builders += 1, .Gather => { if u.job == 1 { diggers += 1 } else { axes += 1 } }, _ => idle.push(i) }
-        } else { army.push(i) }
+        } else { army.push(i); if u.kind == champion { heavies += 1 } }
     }
     // Work: gold first, timber in proportion, in every land held.
     let mines: Vec<u64> = []
@@ -83,18 +84,25 @@ pub fn think(mut w: empire.sim.World, s: u64) {
     }
 
     // Train what the purse allows, leaning toward champions as the war goes on.
+    let minutes = w.ticks / 1200
+    let most = army_cap(w.level, minutes)
+    let heavy = minutes >= heavy_from(w.level) && (w.level > 1 || heavies * 5 < army.len())
     for b in barracks {
         let h = w.houses[b]
-        if h.built < 1.0 || h.queued >= 2 { continue }
+        if h.built < 1.0 || h.queued >= 2 || army.len() >= most { continue }
         // Hands before swords, unless the enemy is at the gate.
         if workers.len() < 12 && army.len() >= 6 && side.gold < 140.0 && side.mind.fear <= 0.0 { continue }
         let roll = w.rng.below(10)
-        let kind = if roll < 3 + std.num.min(side.mind.waves, 2) && side.blood > 50.0 { champion } else if roll < 7 { fighter } else { shooter }
+        let kind = if roll < 3 + std.num.min(side.mind.waves, 2) && side.blood > 50.0 && heavy { champion } else if roll < 7 { fighter } else { shooter }
         empire.sim.train(mut w, b, kind)
     }
     if side.gold > 420.0 && side.blood > 150.0 { let p = w.rng.below(2); empire.sim.study(mut w, s, p) }
     war(mut w, s, slice, base.x, base.z, army)
 }
+
+/// The largest army a rival keeps after so many minutes, and when it may train champions.
+pub fn army_cap(level: u64, minutes: u64) -> u64 { match level { 0 => 5 + minutes * 7 / 10, 1 => 7 + minutes * 11 / 10, _ => 999 } }
+pub fn heavy_from(level: u64) -> u64 { match level { 0 => 14, 1 => 10, _ => 5 } }
 
 priv fn settle_near(mut w: empire.sim.World, s: u64, kind: u64, x: f32, z: f32, workers: [u64]) {
     if workers.is_empty() { return }
@@ -195,7 +203,7 @@ priv fn choose(mut w: empire.sim.World, s: u64, x: f32, z: f32, bold: bool) -> O
             match empire.lore.house(h.kind).role { .Lair => den = true, .Seat => seat = true, .Tower => guns += 1.0, _ => {} }
         }
         // The player gets time to dig in before anyone marches on the Citadel.
-        if seat && a.owner == 0 && w.ticks < (match w.level { 0 => 15600u64, 1 => 10800, _ => 6000 }) { continue }
+        if seat && a.owner == 0 && w.ticks < (match w.level { 0 => 18000u64, 1 => 14400, _ => 6000 }) { continue }
         if !bold && (den || a.owner != 7 || seat) { continue }
         let score = (a.x - x).hypot(a.z - z) + w.rng.range_f32(0.0, 45.0) + guns * 12.0
         if bold && den { score += if l == 6 { 260.0 } else { 90.0 } }

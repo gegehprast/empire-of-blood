@@ -41,10 +41,16 @@ pub const LORD: u64 = 6
 pub const WEREWOLF: u64 = 19
 pub const TROLL_BRUTE: u64 = 20
 pub const WYRM: u64 = 21
-pub const UNIT_KINDS: u64 = 22
+/// Game, which belongs to nobody and is hunted for its blood.
+pub const DEER: u64 = 22
+pub const BOAR: u64 = 23
+pub const UNIT_KINDS: u64 = 24
+pub fn prey(k: u64) -> bool { k == DEER || k == BOAR }
+/// The model of a creature: game comes after everything else.
+pub fn body(k: u64) -> u64 { if k >= DEER { k + 34 } else { k } }
 
 /// What leaves the hand of a ranged attacker.
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub enum Missile { None, Arrow, Bolt, Hex, Fire }
 
 @derive(Copy)
@@ -99,6 +105,8 @@ pub fn unit(k: u64) -> Unit {
         18 => Unit { side: 3, hp: 500.0, armour: 7.0, hit: 46.0, pace: 2.3, siege: 2.4, splash: 0.8, speed: 2.8, size: 0.8, gold: 170, wood: 40, blood: 50, train: 26.0, pop: 3 }
         WEREWOLF => Unit { side: 4, hp: 340.0, armour: 2.0, hit: 29.0, pace: 0.9, siege: 0.6, speed: 6.3, size: 0.65, sight: 15.0, mend: 3.0, pop: 3 }
         TROLL_BRUTE => Unit { side: 5, hp: 1150.0, armour: 5.0, hit: 74.0, pace: 2.3, reach: 1.4, splash: 1.7, siege: 1.6, speed: 3.2, size: 1.15, sight: 13.0, mend: 5.0, pop: 6 }
+        DEER => Unit { side: 7, hp: 24.0, hit: 0.0, speed: 3.6, size: 0.45, sight: 9.0, pop: 0 }
+        BOAR => Unit { side: 7, hp: 85.0, hit: 6.0, pace: 1.3, speed: 3.4, size: 0.45, sight: 9.0, pop: 0 }
         _ => Unit { side: 6, hp: 4600.0, armour: 8.0, hit: 88.0, pace: 2.3, reach: 8.0, missile: .Fire, splash: 3.2, siege: 1.6, speed: 7.2, flies: true, size: 1.7, sight: 18.0, mend: 6.0, pop: 30 }
     }
 }
@@ -109,7 +117,7 @@ pub fn unit_name(k: u64) -> str {
         7 => "Peasant", 8 => "Footman", 9 => "Archer", 10 => "Knight"
         11 => "Gatherer", 12 => "Bladedancer", 13 => "Ranger", 14 => "Treant"
         15 => "Miner", 16 => "Axeman", 17 => "Arbalester", 18 => "Stone Golem"
-        19 => "Werewolf", 20 => "Troll", _ => "Dragon"
+        19 => "Werewolf", 20 => "Troll", DEER => "Deer", BOAR => "Wild Boar", _ => "Dragon"
     }
 }
 pub fn unit_blurb(k: u64) -> str {
@@ -124,6 +132,8 @@ pub fn unit_blurb(k: u64) -> str {
         19 => "Terribly fast, and worse at night."
         20 => "Sweeps whole lines aside. Its wounds close by themselves."
         21 => "Older than any throne. Bring everything you have."
+        DEER => "Shy and harmless. Yields 6 blood. Right-click it with fighters to hunt."
+        BOAR => "Bites back, but not hard. Yields 10 blood. Right-click it with fighters to hunt."
         _ => ""
     }
 }
@@ -215,6 +225,11 @@ pub fn house_blurb(k: u64) -> str {
     }
 }
 
+/// Blood spilt by a kill, before any harvest.
+pub fn blood_of(k: u64) -> f32 { match k { DEER => 6.0, BOAR => 10.0, _ => 3.0 + 4.0 * unit(k).pop.to_f32() } }
+/// Share of its health a creature regains each second, resting on its own side's land.
+pub fn rest_rate(side: u64) -> f32 { match side { 0 => 0.02, 1 | 2 | 3 => 0.008, _ => 0.0 } }
+
 // Powers bought at the Sanctum, each up to three times.
 pub const BLADES: u64 = 0
 pub const PLATE: u64 = 1
@@ -230,8 +245,8 @@ pub const RAISE: u64 = 1
 pub const BATS: u64 = 2
 pub fn art_name(k: u64) -> str { match k { 0 => "Blood Storm", 1 => "Raise the Dead", _ => "Bat Form" } }
 pub fn art_blurb(k: u64) -> str { match k { 0 => "Blood rains on a chosen place for 5 seconds.", 1 => "Fresh corpses nearby rise as ghouls for 60 seconds.", _ => "Become a swarm and appear somewhere else." } }
-pub fn art_cost(k: u64) -> u64 { match k { 0 => 40, 1 => 30, _ => 15 } }
-pub fn art_wait(k: u64) -> f32 { match k { 0 => 35.0, 1 => 40.0, _ => 18.0 } }
+pub fn art_cost(k: u64) -> u64 { match k { 0 => 20, 1 => 15, _ => 5 } }
+pub fn art_wait(k: u64) -> f32 { match k { 0 => 18.0, 1 => 22.0, _ => 9.0 } }
 pub fn art_reach(k: u64) -> f32 { match k { 0 => 13.0, 1 => 9.0, _ => 17.0 } }
 
 /// Seconds in a full day, of which the last 45% is night.

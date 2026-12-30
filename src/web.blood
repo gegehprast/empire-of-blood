@@ -4,6 +4,8 @@ namespace empire.web
 
 pub const UNITS: u32 = 22
 pub const BUILDINGS: u32 = 22
+/// The first model of the deer and boar.
+pub const GAME: u32 = 56
 
 /// Kept across calls: the skeletons made along with the creatures' models.
 struct Workshop { rigs: Vec<empire.figures.Rig> }
@@ -12,12 +14,13 @@ struct Workshop { rigs: Vec<empire.figures.Rig> }
 pub fn workshop() -> u64 { std.hot.box_new(Workshop { rigs: [] }) }
 
 /// Make model `kind`: 22 creatures (in order, for their skeletons), then 22
-/// buildings, then trees, rocks, gear and shafts.
+/// buildings, then trees, rocks, gear and shafts, and last the game.
 @export("eb_model")
 pub fn model(shop: u64, kind: u32) -> u64 {
-    if kind < UNITS {
-        let empire.figures.Figure { mesh, rig } = empire.figures.figure(kind.to_u64())
-        std.hot.with_box_mut(shop) { mut s: Workshop => if s.rigs.len() == kind.to_u64() { s.rigs.push(rig.clone()) } }
+    if kind < UNITS || kind >= GAME {
+        let who = if kind >= GAME { (kind - GAME + UNITS).to_u64() } else { kind.to_u64() }
+        let empire.figures.Figure { mesh, rig } = empire.figures.figure(who)
+        std.hot.with_box_mut(shop) { mut s: Workshop => if s.rigs.len() == who { s.rigs.push(rig.clone()) } }
         return std.hot.box_new(mesh)
     }
     if kind < UNITS + BUILDINGS { return std.hot.box_new(empire.masonry.building((kind - UNITS).to_u64())) }
@@ -37,7 +40,7 @@ pub fn model_take(h: u64, mut verts: [f32], mut ids: [u32]) {
     }
     std.hot.box_drop<empire.geo.Mesh>(h)
 }
-/// One pose on its own, for the portraits: 240 numbers.
+/// One pose of a creature on its own, for the portraits: 240 numbers.
 @export("eb_pose")
 pub fn pose(shop: u64, kind: u32, clip: u32, t: f32, mut out: [f32]) {
     std.hot.with_box(shop) { s: Workshop =>
@@ -189,6 +192,42 @@ pub fn panel(h: u64, mut out: [u8]) -> u32 {
     for i in 0..b.len() { out[i] = b[i] }
     b.len().to_u32()
 }
+/// Copy a text into a lent buffer. Returns its length, even when that is too long to fit.
+priv fn hand(text: str, mut out: [u8]) -> u32 {
+    let b: [u8] = text
+    if b.len() <= out.len() { for i in 0..b.len() { out[i] = b[i] } }
+    b.len().to_u32()
+}
+/// Every follower and what they are doing, as JSON.
+@export("eb_roster")
+pub fn roster(h: u64, mut out: [u8]) -> u32 { let text = std.hot.with_box_mut(h) { mut t: empire.table.Table => std.json.encode(empire.table.roster(mut t)) }; hand(text, mut out) }
+/// Select a row of the roster last read, and write down where they are (-1 for nowhere).
+@export("eb_roster_pick")
+pub fn roster_pick(h: u64, row: u32, mut out: [f32]) {
+    let (x, z) = std.hot.with_box_mut(h) { mut t: empire.table.Table => empire.table.call_row(mut t, row.to_u64()) }
+    if out.len() >= 2 { out[0] = x; out[1] = z }
+}
+
+/// The whole game as text. When the buffer is too short nothing is written: lend a longer one.
+@export("eb_save")
+pub fn save(h: u64, mut out: [u8]) -> u32 { let text = std.hot.with_box_mut(h) { mut t: empire.table.Table => empire.save.write(mut t) }; hand(text, mut out) }
+/// A game made from such a text, or 0 when it cannot be read.
+@export("eb_load")
+pub fn load(shop: u64, text: [u8]) -> u64 {
+    let rigs = std.hot.with_box(shop) { s: Workshop => s.rigs.clone() }
+    let words = std.bytes.to_str(text) catch { _ => return 0 }
+    match empire.save.read(words, rigs) { .Some(t) => std.hot.box_new(t), .None => 0 }
+}
+/// How things stand, for the list of saves: 0 level, 1 seconds, 2 lands held, 3 whether it is over.
+@export("eb_stand")
+pub fn stand(h: u64, which: u32) -> u32 {
+    std.hot.with_box(h) { t: empire.table.Table =>
+        let lands: u32 = 0
+        for l in t.w.lands { if l.owner == 0 { lands += 1 } }
+        match which { 0 => t.w.level.to_u32(), 1 => (t.w.ticks / 20).to_u32(), 2 => lands, _ => t.w.over.to_u32() }
+    }
+}
+
 /// The middle of what is selected: 0 across, 1 down, or -1 when nothing is.
 @export("eb_middle")
 pub fn middle(h: u64, which: u32) -> f32 {

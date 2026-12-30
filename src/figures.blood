@@ -21,7 +21,7 @@ pub const L_WING: u32 = 13
 pub const R_WING: u32 = 14
 
 @derive(Copy, Eq)
-pub enum Family { Biped, Rider, Dragon }
+pub enum Family { Biped, Rider, Beast, Dragon }
 
 pub struct Rig {
     pub family: Family
@@ -133,6 +133,8 @@ pub fn figure(kind: u64) -> Figure {
         18 => golem(mut g)
         19 => werewolf(mut g)
         20 => troll(mut g)
+        empire.lore.DEER => beast(mut g, true)
+        empire.lore.BOAR => beast(mut g, false)
         _ => dragon(mut g)
     }
     Figure { mesh: move g, rig: move rig }
@@ -611,6 +613,94 @@ priv fn horse(mut g: empire.geo.Mesh) {
     g.sculpt(0.04)
 }
 
+/// A deer, or else a wild boar.
+priv fn beast(mut g: empire.geo.Mesh, deer: bool) -> Rig {
+    let one = v(1.0, 1.0, 1.0)
+    let hide: u32 = if deer { 0x56402E } else { 0x2E241C }
+    let (h, half, thick, wide): (f32, f32, f32, f32) = if deer { (0.86, 0.33, 0.165, 0.10) } else { (0.52, 0.30, 0.235, 0.14) }
+    g.on(HIPS)
+    g.paint(hide, empire.geo.FUR)
+    g.lump(v(0.0, h, half), v(0.0, h + 0.02, 0.0 - half), thick * 1.05, thick, v(0.88, 1.0, 1.0), 0.08)
+    if deer {
+        g.lump(v(0.0, h + 0.03, 0.0 - half), v(0.0, h - 0.04, 0.0 - half - 0.08), 0.17, 0.13, one, 0.08)
+        g.paint(0xB79C78, empire.geo.FUR)
+        g.lump(v(0.0, h - 0.1, 0.2), v(0.0, h - 0.09, -0.25), 0.09, 0.09, v(0.9, 0.8, 1.0), 0.05)
+    } else {
+        // High shoulders, and bristles down the back.
+        g.lump(v(0.0, h + 0.09, half * 0.75), v(0.0, h + 0.05, 0.0), 0.225, 0.2, v(0.9, 1.0, 1.0), 0.09)
+        g.paint(0x15100C, empire.geo.FUR)
+        for i in 0..9 { let z = 0.34 - i.to_f32() * 0.075; g.bar(v(0.0, h + 0.24 - i.to_f32() * 0.012, z), v(0.0, h + 0.37 - i.to_f32() * 0.018, z - 0.06), 0.035, 0.004, 5) }
+    }
+    // Head and neck.
+    g.on(13)
+    g.paint(hide, empire.geo.FUR)
+    if deer {
+        g.lump(v(0.0, h + 0.05, half + 0.02), v(0.0, h + 0.46, half + 0.24), 0.13, 0.07, v(0.8, 1.0, 1.0), 0.07)
+        g.lump(v(0.0, h + 0.5, half + 0.24), v(0.0, h + 0.4, half + 0.46), 0.078, 0.04, v(0.85, 1.0, 1.0), 0.04)
+        g.paint(0x14100E, empire.geo.SKIN)
+        g.ball(v(0.0, h + 0.395, half + 0.485), 0.024)
+        for s in [1.0f32, -1.0] {
+            g.ball(v(0.058 * s, h + 0.505, half + 0.29), 0.016)
+            g.paint(hide, empire.geo.FUR)
+            g.bar(v(0.05 * s, h + 0.54, half + 0.2), v(0.19 * s, h + 0.61, half + 0.16), 0.036, 0.006, 5)
+            g.paint(0x9A8566, empire.geo.SKIN)
+            let (a, b, c) = (v(0.035 * s, h + 0.56, half + 0.22), v(0.17 * s, h + 0.76, half + 0.1), v(0.2 * s, h + 1.0, half + 0.16))
+            g.bar(a, b, 0.022, 0.018, 5)
+            g.bar(b, c, 0.018, 0.005, 5)
+            g.bar(a.mix(b, 0.45), a.mix(b, 0.45).add(v(0.03 * s, 0.13, 0.12)), 0.015, 0.004, 5)
+            g.bar(b, b.add(v(0.1 * s, 0.13, -0.04)), 0.014, 0.004, 5)
+            g.bar(b.mix(c, 0.45), b.mix(c, 0.45).add(v(0.01 * s, 0.08, 0.13)), 0.012, 0.003, 5)
+            g.paint(0x14100E, empire.geo.SKIN)
+        }
+    } else {
+        g.lump(v(0.0, h + 0.03, half), v(0.0, h - 0.02, half + 0.2), 0.2, 0.15, v(0.88, 1.0, 1.0), 0.08)
+        g.lump(v(0.0, h - 0.03, half + 0.2), v(0.0, h - 0.13, half + 0.45), 0.125, 0.062, v(0.88, 1.0, 1.0), 0.05)
+        g.paint(0x5A4038, empire.geo.SKIN)
+        g.lump(v(0.0, h - 0.13, half + 0.46), v(0.0, h - 0.135, half + 0.49), 0.052, 0.05, one, 0.01)
+        for s in [1.0f32, -1.0] {
+            g.paint(0xD8CBAE, empire.geo.SKIN)
+            g.bar(v(0.055 * s, h - 0.17, half + 0.38), v(0.115 * s, h - 0.12, half + 0.45), 0.02, 0.014, 5)
+            g.bar(v(0.115 * s, h - 0.12, half + 0.45), v(0.11 * s, h - 0.02, half + 0.46), 0.014, 0.003, 5)
+            g.paint(0x0A0807, empire.geo.SKIN)
+            g.ball(v(0.085 * s, h + 0.02, half + 0.27), 0.015)
+            g.paint(hide, empire.geo.FUR)
+            g.bar(v(0.09 * s, h + 0.08, half + 0.13), v(0.15 * s, h + 0.2, half + 0.1), 0.05, 0.006, 5)
+        }
+    }
+    g.on(14)
+    g.paint(if deer { 0xCDB999 } else { hide }, empire.geo.FUR)
+    let rump = v(0.0, h + 0.06, 0.0 - half - (if deer { 0.18 } else { 0.2 }))
+    g.bar(rump, rump.add(v(0.0, if deer { 0.02 } else { -0.18 }, -0.08)), if deer { 0.05 } else { 0.02 }, 0.012, 5)
+    let legs: [(u32, f32, f32); 4] = [(7, 1.0, 1.0), (9, -1.0, 1.0), (15, 1.0, -1.0), (17, -1.0, -1.0)]
+    let (knee, stout): (f32, f32) = if deer { (h * 0.5, 0.62) } else { (h * 0.46, 0.85) }
+    let points: Vec<empire.geo.V3> = [v(0.0, h, 0.0)]
+    let parents: Vec<u32> = [0]
+    while points.len() < BONES { points.push(v(0.0, h, 0.0)); parents.push(0) }
+    for l in legs {
+        let (x, z) = (wide * l.1, half * l.2)
+        let back: f32 = if l.2 < 0.0 { -0.07 } else { 0.0 }
+        g.on(l.0)
+        g.paint(hide, empire.geo.FUR)
+        g.lump(v(x, h - 0.03, z), v(x, knee, z + back), 0.115 * stout, 0.05 * stout, one, 0.04)
+        g.on(l.0 + 1)
+        g.lump(v(x, knee, z + back), v(x, 0.08, z), 0.048 * stout, 0.034 * stout, one, 0.02)
+        g.paint(0x14100D, empire.geo.SKIN)
+        g.lump(v(x, 0.06, z + 0.01), v(x, 0.035, z + 0.03), 0.036 * stout, 0.04 * stout, one, 0.01)
+        let i = l.0.to_u64()
+        points[i] = v(x, h, z)
+        points[i + 1] = v(x, knee, z + back)
+        parents[i + 1] = l.0
+    }
+    g.sculpt(0.024)
+    points[13] = v(0.0, h + 0.04, half)
+    points[14] = rump
+    let rig = skeleton(.Beast, points, parents)
+    rig.height = if deer { 1.7 } else { 0.95 }
+    // How far the head goes down to graze or root.
+    rig.hunch = if deer { 1.35 } else { 0.35 }
+    rig
+}
+
 /// The shared skeleton of the three hulking bipeds, `u` times a man's size.
 priv fn hulk(u: f32, wide: f32, hunch: f32, holds: u64, points: [empire.geo.V3; 8]) -> Rig {
     let (hips, neck, shoulder, elbow, hand, hip, knee, _) = (points[0], points[1], points[2], points[3], points[4], points[5], points[6], points[7])
@@ -989,7 +1079,7 @@ priv fn dragon(mut g: empire.geo.Mesh) -> Rig {
 
 // ---------- movement ----------
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub enum Clip { Idle, Walk, Strike, Work, Cast, Die }
 
 /// How far through a swing: a slow wind-up, a fast cut, and an easy return. -1 is wound up, 1 struck.
@@ -1008,6 +1098,13 @@ pub fn pose(rig: Rig, clip: Clip, t: f32, mut out: Vec<f32>) {
     match rig.family {
         .Biped => biped(rig, clip, t, mut r, mut root)
         .Rider => mounted(clip, t, mut r, mut root)
+        .Beast => {
+            mounted(clip, t, mut r, mut root)
+            root.y = root.y * rig.height * 0.45
+            // A boar strikes with its tusks, and grazing beasts lower their heads.
+            if clip == .Strike { let w = swing(t); r[13] = v(0.0 - w * 0.6, 0.0, 0.0); r[7] = v(0.0, 0.0, 0.0); r[8] = v(0.0, 0.0, 0.0) }
+            if clip == .Idle { r[13].x = std.f32.smoothstep(-0.2, 0.5, (t * 0.31).sin()) * rig.hunch + (t * 1.9).sin() * 0.03 }
+        }
         .Dragon => serpent(clip, t, mut r, mut root)
     }
     let id = empire.geo.Mat.id()

@@ -23,14 +23,19 @@ pub struct Table {
     pub paused: bool
     pub scene: empire.scene.Scene
     pub goals: [bool; 6]
+    /// Who stands behind each row of the last roster read out.
+    pub rows: Vec<Vec<empire.sim.Mark>>
 }
 
 pub fn Table.new(seed: u64, level: u64, rigs: Vec<empire.figures.Rig>) -> Table {
-    let w = empire.sim.World.new(seed, level)
+    Table.of(empire.sim.World.new(seed, level), rigs)
+}
+/// Sit down at a world already under way.
+pub fn Table.of(move w: empire.sim.World, rigs: Vec<empire.figures.Rig>) -> Table {
     let groups: Vec<Vec<empire.sim.Mark>> = []
     for _ in 0..10 { groups.push([]) }
     let scene = empire.scene.Scene.new(w, rigs)
-    Table { w: move w, picked: [], groups: move groups, mode: .None, turn: 0, hx: 0.0, hz: 0.0, hover: .None, notes: [], paused: false, scene: move scene, goals: [false, false, false, false, false, false] }
+    Table { w: move w, picked: [], groups: move groups, mode: .None, turn: 0, hx: 0.0, hz: 0.0, hover: .None, notes: [], paused: false, scene: move scene, goals: [false, false, false, false, false, false], rows: [] }
 }
 
 pub fn alive(w: empire.sim.World, m: empire.sim.Mark) -> bool {
@@ -309,7 +314,24 @@ priv fn foe_under(t: Table) -> empire.sim.Mark {
         .House(r) => { let .Some(i) = empire.sim.house_of(t.w, r) else { return .None }; t.w.houses[i].owner }
         .None => return .None
     }
-    if empire.sim.foes(0, owner) { t.hover } else { .None }
+    if empire.sim.foes(0, owner) { return t.hover }
+    if t.hover is .Unit(r) { if empire.sim.unit_of(t.w, r) is .Some(i) { if empire.lore.prey(t.w.units[i].kind) { return t.hover } } }
+    .None
+}
+/// Call the closest thrall that is not already building. False when there is none.
+priv fn call_one(mut t: Table, house: u64) -> bool {
+    let h = t.w.houses[house]
+    let best: f32 = 9999.0
+    let who: Option<u64> = .None
+    for i in 0..t.w.units.len() {
+        let u = t.w.units[i]
+        if u.life != .Alive || u.owner != 0 || u.kind != empire.lore.THRALL || u.order == .Raise { continue }
+        let d = (u.x - h.x).hypot(u.z - h.z)
+        if d < best { best = d; who = .Some(i) }
+    }
+    let .Some(i) = who else { return false }
+    empire.sim.build(mut t.w, i, house)
+    true
 }
 
 /// The right button: whatever makes sense for what lies under the pointer.
@@ -366,12 +388,12 @@ pub fn press(mut t: Table, code: u64) {
         2 => { t.mode = .Place { kind: arg }; t.scene.cue(empire.sound.TICK, 0.0 - 1.0, 0.0, 0.7) }
         3 => { // Study.
             let s = t.w.sides[0]
-            if s.powers[arg] >= 3 { return }
+            if s.powers.v[arg] >= 3 { return }
             if s.study < 3 { refuse(mut t, "The Sanctum is already at work."); return }
-            if empire.sim.study(mut t.w, 0, arg) { t.scene.cue(empire.sound.TICK, 0.0 - 1.0, 0.0, 0.8) } else { refuse(mut t, "Not enough ${short_of(t.w, empire.lore.power_gold(s.powers[arg]), 0, empire.lore.power_blood(s.powers[arg]))}.") }
+            if empire.sim.study(mut t.w, 0, arg) { t.scene.cue(empire.sound.TICK, 0.0 - 1.0, 0.0, 0.8) } else { refuse(mut t, "Not enough ${short_of(t.w, empire.lore.power_gold(s.powers.v[arg]), 0, empire.lore.power_blood(s.powers.v[arg]))}.") }
         }
         4 => { // The Lord's arts.
-            if t.w.sides[0].arts[arg] > 0.0 { refuse(mut t, "That art is not ready yet."); return }
+            if t.w.sides[0].arts.v[arg] > 0.0 { refuse(mut t, "That art is not ready yet."); return }
             t.mode = .Aim { art: arg }
             if arg == empire.lore.RAISE { let _ = spend(mut t, false) }
         }
@@ -382,6 +404,13 @@ pub fn press(mut t: Table, code: u64) {
                 6 => { t.turn = (t.turn + 1) % 4; t.scene.cue(empire.sound.TICK, 0.0 - 1.0, 0.0, 0.7) }
                 1 => for i in hands(t) { empire.sim.halt(mut t.w, i, .Idle) }
                 2 => for i in hands(t) { empire.sim.halt(mut t.w, i, .Hold) }
+                7 => { // Repair.
+                    let .Some(h) = picked_house(t) else { return }
+                    let q = t.w.houses[h]
+                    if q.owner != 0 { return }
+                    if !broken(q) { refuse(mut t, "It needs no repair."); return }
+                    if call_one(mut t, h) { t.scene.cue(empire.sound.OBEY, 0.0 - 1.0, 0.0, 0.7) } else { refuse(mut t, "No thrall is free to come.") }
+                }
                 3 => { if picked_house(t) is .Some(h) { empire.sim.untrain(mut t.w, h) } }
                 4 => { if picked_house(t) is .Some(h) { let q = t.w.houses[h]; if q.owner == 0 && q.kind != empire.lore.CITADEL { if q.built < 1.0 { let k = empire.lore.house(q.kind); t.w.sides[0].gold += k.gold.to_f32() * 0.75; t.w.sides[0].wood += k.wood.to_f32() * 0.75 }; empire.sim.raze(mut t.w, h) } } }
                 _ => {}
@@ -475,11 +504,12 @@ priv fn single(t: Table, mut p: Panel) {
             let k = empire.lore.unit(u.kind)
             p.title = empire.lore.unit_name(u.kind)
             p.about = empire.lore.unit_blurb(u.kind)
-            p.icon = u.kind
+            if u.owner == 0 { p.about = "${doing(t.w, i)}. ${empire.lore.unit_blurb(u.kind)}" }
+            p.icon = empire.lore.body(u.kind)
             p.hp = u.hp
             p.most = k.hp
             p.owner = u.owner
-            let armour = k.armour + 2.0 * t.w.sides[u.owner].powers[1].to_f32()
+            let armour = k.armour + 2.0 * t.w.sides[u.owner].powers.v[1].to_f32()
             p.facts = "Strength ${(k.hit * empire.sim.vigour(t.w, u.owner)).round().to_u64()}   Armour ${armour.to_u64()}   Speed ${k.speed.round().to_u64()}"
             if k.missile != .None { p.facts.push("   Reach ${k.reach.to_u64()}") }
             if u.loan > 0.0 { p.facts.push("   Fades in ${u.loan.to_u64()} s") }
@@ -502,8 +532,8 @@ priv fn single(t: Table, mut p: Panel) {
             p.building = h.built
             if h.owner == 0 && h.built >= 1.0 && h.hp < k.hp { p.facts = if h.calm < empire.sim.LULL { "Under attack. Mending is slow." } else { "One thrall mends this in ${(empire.lore.mend_time(h.kind) * (1.0 - h.hp / k.hp)).ceil().to_u64()} s" } }
             if h.owner == 0 {
-                for q in 0..h.queued { p.queue.push(h.queue[q]) }
-                if h.queued > 0 { p.progress = std.f32.min(h.done / empire.lore.unit(h.queue[0]).train, 1.0) }
+                for q in 0..h.queued { p.queue.push(h.queue.v[q]) }
+                if h.queued > 0 { p.progress = std.f32.min(h.done / empire.lore.unit(h.queue.v[0]).train, 1.0) }
                 if h.kind == empire.lore.SANCTUM && t.w.sides[0].study < 3 { p.facts = "Studying ${empire.lore.power_name(t.w.sides[0].study)}, ${35 - std.num.min(t.w.sides[0].studied.to_u64(), 35)} s left" }
             }
         }
@@ -532,7 +562,7 @@ priv fn buttons(t: Table, mut p: Panel) {
             if h.kind == empire.lore.SANCTUM {
                 let more = ["B", "N", "M"]
                 for j in 0..3 {
-                    let level = s.powers[j]
+                    let level = s.powers.v[j]
                     let b = button(300 + j, empire.lore.power_name(j), more[j], 70 + j, empire.lore.power_blurb(j))
                     b.level = level
                     if level >= 3 { b.ok = false; b.text.push(" Mastered.") } else {
@@ -546,6 +576,11 @@ priv fn buttons(t: Table, mut p: Panel) {
             }
             if h.queued > 0 { p.buttons.push(button(503, "Cancel last", "G", 80, "Send the last in the queue away for a full refund.")) }
         }
+        let hands_on = menders(t.w, i)
+        let b = button(507, if h.built < 1.0 { "Call a thrall" } else { "Repair" }, "T", 87, if h.built < 1.0 { "Calls the closest thrall to help build." } else { "Calls the closest thrall to mend this building. Press again to call another. They return to their work when it is done." })
+        if hands_on > 0 { b.text.push(" At work now: $hands_on.") }
+        b.ok = broken(h)
+        p.buttons.push(move b)
         if h.kind != empire.lore.CITADEL {
             let b = button(505, "Move or turn", "F", 85, "Set this building up elsewhere on your lands, or turn it where it stands. It stops working until thralls finish it again.")
             b.gold = empire.lore.move_gold(h.kind)
@@ -579,9 +614,9 @@ priv fn buttons(t: Table, mut p: Panel) {
         for j in 0..3 {
             let b = button(400 + j, empire.lore.art_name(j), keys[j], 73 + j, empire.lore.art_blurb(j))
             b.blood = empire.lore.art_cost(j)
-            b.wait = s.arts[j]
+            b.wait = s.arts.v[j]
             b.full = empire.lore.art_wait(j)
-            b.ok = s.arts[j] <= 0.0 && s.blood >= b.blood.to_f32()
+            b.ok = s.arts.v[j] <= 0.0 && s.blood >= b.blood.to_f32()
             p.buttons.push(move b)
         }
     }
@@ -595,6 +630,112 @@ priv fn buttons(t: Table, mut p: Panel) {
 priv fn turner(t: Table, mut p: Panel) {
     let placing = match t.mode { .Place { kind: _ } | .Move { house: _ } => true, _ => false }
     if placing { p.buttons.push(button(506, "Turn", "R", 86, "Turn the building a quarter.")) }
+}
+
+// ---------- the roster ----------
+
+priv fn broken(h: empire.sim.House) -> bool { h.built < 1.0 || h.hp < empire.lore.house(h.kind).hp }
+/// How many of the player's thralls are at a house, or on their way to it.
+priv fn menders(w: empire.sim.World, house: u64) -> u64 {
+    let n: u64 = 0
+    let m = empire.sim.Mark.House(empire.sim.ref_house(w, house))
+    for u in w.units { if u.life == .Alive && u.order == .Raise && u.target == m { n += 1 } }
+    n
+}
+
+/// What a creature is about, in a few words.
+pub fn doing(w: empire.sim.World, i: u64) -> str {
+    let u = w.units[i]
+    let k = empire.lore.unit(u.kind)
+    match u.order {
+        .Gather => {
+            let gold = if u.load >= 10.0 { u.cargo == 1 } else { u.job == 1 }
+            return if u.load >= 10.0 { if gold { "Carrying gold home" } else { "Carrying timber home" } } else if gold { "Digging gold" } else { "Felling trees" }
+        }
+        .Raise => {
+            let .House(r) = u.target else { return "Idle" }
+            let .Some(j) = empire.sim.house_of(w, r) else { return "Idle" }
+            let name = empire.lore.house_name(w.houses[j].kind)
+            return if w.houses[j].built < 1.0 { "Building: $name" } else { "Repairing: $name" }
+        }
+        .Go => return "Marching"
+        _ => {}
+    }
+    match u.target {
+        .Unit(r) => { if empire.sim.unit_of(w, r) is .Some(j) { return if empire.lore.prey(w.units[j].kind) { "Hunting" } else { "Fighting ${empire.lore.side_name(w.units[j].owner)}" } } }
+        .House(r) => { if empire.sim.house_of(w, r) is .Some(j) { return "Attacking: ${empire.lore.house_name(w.houses[j].kind)}" } }
+        .None => {}
+    }
+    if u.order == .Hunt { return "Marching to attack" }
+    if u.hp < k.hp * 0.995 && empire.sim.resting(w, u) { return "Resting, healing" }
+    if u.order == .Hold { "Holding ground" } else if k.works { "Idle" } else { "Standing guard" }
+}
+
+/// Followers of one kind busy with the same thing. `land` is where, or empty when they are in several.
+@derive(std.Json)
+pub struct Row { kind: u64, icon: u64, name: str, n: u64, hp: f32, doing: str, land: str, tone: u64 }
+@derive(std.Json)
+pub struct Roster { rows: Vec<Row>, pop: u64, room: u64 }
+
+pub fn roster(mut t: Table) -> Roster {
+    let out = Roster { rows: [], pop: t.w.sides[0].pop, room: std.num.min(t.w.sides[0].room, empire.lore.MAX_POP) }
+    let who: Vec<Vec<empire.sim.Mark>> = []
+    // The Lord, then fighters, then thralls.
+    for kind in [6u64, 1, 2, 3, 4, 5, 0] {
+        let first = out.rows.len()
+        for i in 0..t.w.units.len() {
+            let u = t.w.units[i]
+            if u.life != .Alive || u.owner != 0 || u.kind != kind { continue }
+            let what = doing(t.w, i)
+            let land = empire.lore.land_name(t.w.ground.land[empire.sim.at(u.x, u.z)].to_u64())
+            let share = u.hp / empire.lore.unit(kind).hp
+            let m = empire.sim.Mark.Unit(empire.sim.ref_unit(t.w, i))
+            let at = out.rows.len()
+            for j in first..out.rows.len() { if out.rows[j].doing == what { at = j } }
+            if at < out.rows.len() {
+                out.rows[at].n += 1
+                out.rows[at].hp += share
+                if out.rows[at].land != land { out.rows[at].land = "" }
+                who[at].push(m)
+            } else {
+                let tone: u64 = if u.target != .None && u.order != .Raise { 2 } else if what == "Idle" { 1 } else { 0 }
+                out.rows.push(Row { kind: kind, icon: kind, name: empire.lore.unit_name(kind), n: 1, hp: share, doing: move what, land: move land, tone: tone })
+                who.push([m])
+            }
+        }
+        for j in first..out.rows.len() { out.rows[j].hp = out.rows[j].hp / out.rows[j].n.to_f32() }
+    }
+    // Those still to come.
+    for i in 0..t.w.houses.len() {
+        let h = t.w.houses[i]
+        if h.life != .Alive || h.owner != 0 || h.queued == 0 { continue }
+        let k = empire.lore.unit(h.queue.v[0])
+        let stuck = h.done >= k.train
+        out.rows.push(Row { kind: h.queue.v[0], icon: 22 + h.kind, name: empire.lore.unit_name(h.queue.v[0]), n: h.queued, hp: std.f32.min(h.done / k.train, 1.0), doing: if stuck { "Waiting for room" } else { "In training" }, land: empire.lore.house_name(h.kind), tone: if stuck { 1 } else { 3 } })
+        who.push([.House(empire.sim.ref_house(t.w, i))])
+    }
+    t.rows = move who
+    out
+}
+/// Select everyone behind a row of the roster. Returns where to look: the middle of them.
+pub fn call_row(mut t: Table, n: u64) -> (f32, f32) {
+    if n >= t.rows.len() { return (0.0 - 1.0, 0.0) }
+    let row = t.rows[n].clone()
+    t.picked.clear()
+    t.mode = .None
+    let sum: (f32, f32) = (0.0, 0.0)
+    for m in row {
+        if !alive(t.w, m) { continue }
+        t.picked.push(m)
+        match m {
+            .Unit(r) => { if empire.sim.unit_of(t.w, r) is .Some(i) { sum.0 += t.w.units[i].x; sum.1 += t.w.units[i].z } }
+            .House(r) => { if empire.sim.house_of(t.w, r) is .Some(i) { sum.0 += t.w.houses[i].x; sum.1 += t.w.houses[i].z } }
+            .None => {}
+        }
+    }
+    if t.picked.is_empty() { return (0.0 - 1.0, 0.0) }
+    t.scene.cue(empire.sound.PICK, 0.0 - 1.0, 0.0, 0.7)
+    (sum.0 / t.picked.len().to_f32(), sum.1 / t.picked.len().to_f32())
 }
 
 /// First steps, shown until they are done.

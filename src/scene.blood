@@ -3,7 +3,7 @@ namespace empire.scene
 // Lays out each frame for the page to draw: bodies and their poses, marks on
 // the ground, sparks and smoke, lamps, and the small map.
 
-pub const MODELS: u64 = 56
+pub const MODELS: u64 = 58
 priv const FLAT: u64 = 44
 pub const ARROW: u64 = 54
 pub const BOLT: u64 = 55
@@ -65,7 +65,7 @@ priv fn Scene.flash(mut s: Scene, x: f32, y: f32, z: f32, reach: f32, r: f32, g:
 
 /// Height and half-width of a creature, for pointing at it.
 pub fn girth(kind: u64) -> (f32, f32) {
-    match kind { 10 => (2.7, 0.9), 14 => (4.0, 0.9), 18 => (2.7, 0.85), 19 => (2.3, 0.7), 20 => (3.5, 1.2), 21 => (5.0, 3.0), 15 | 16 | 17 => (1.6, 0.5), _ => (2.0, 0.5) }
+    match kind { 10 => (2.7, 0.9), 14 => (4.0, 0.9), 18 => (2.7, 0.85), 19 => (2.3, 0.7), empire.lore.DEER => (1.8, 0.6), empire.lore.BOAR => (1.1, 0.55), 20 => (3.5, 1.2), 21 => (5.0, 3.0), 15 | 16 | 17 => (1.6, 0.5), _ => (2.0, 0.5) }
 }
 /// How high above the ground a creature flies.
 pub fn lift(u: empire.sim.Unit) -> f32 {
@@ -106,8 +106,8 @@ pub fn show(mut s: Scene, w: empire.sim.World, e: empire.sim.Event) {
         .Death => {
             if !seen { return }
             let big = empire.lore.unit(e.a).size
-            s.war += 0.12
-            s.cue(match e.a { 19 => empire.sound.HOWL_LOW, 20 => empire.sound.GROAN, 21 => empire.sound.ROAR, 18 => empire.sound.CRASH, 14 => empire.sound.TIMBER, _ => empire.sound.CRY + s.rng.below(3) }, x, z, 0.65)
+            if !empire.lore.prey(e.a) { s.war += 0.12 }
+            s.cue(match e.a { 19 => empire.sound.HOWL_LOW, 20 => empire.sound.GROAN, 21 => empire.sound.ROAR, 18 => empire.sound.CRASH, 14 => empire.sound.TIMBER, empire.lore.DEER => empire.sound.CLAW, empire.lore.BOAR => empire.sound.GROAN, _ => empire.sound.CRY + s.rng.below(3) }, x, z, if empire.lore.prey(e.a) { 0.35 } else { 0.65 })
             if e.a == 18 || e.a == 14 { dust(mut s, x, y + 0.8, z, 14, 0.9); return }
             gore(mut s, x, y + 0.9, z, 12)
             stain(mut s, x + s.rng.range_f32(-0.3, 0.3), z + s.rng.range_f32(-0.3, 0.3), 0.9 + big * 0.8, 0.10, 0.004, 0.006, 0.92, 1.0, 80.0)
@@ -356,7 +356,7 @@ priv fn units(mut s: Scene, w: empire.sim.World, picked: [empire.sim.Mark], v: W
         empire.figures.pose(s.rigs[u.kind], u.clip, clip_t, mut s.poses)
         let fade: f32 = if u.life == .Fallen { std.f32.smoothstep(17.0, 24.0, u.age) } else if u.loan > 0.0 { std.f32.max(0.0, 1.0 - u.loan * 0.5) } else { 0.0 }
         let size: f32 = match u.kind { empire.lore.WYRM => 1.25, 20 => 1.12, _ => 1.22 }
-        s.add(u.kind, [x, y - fade * 0.4, z, u.pface + (u.face - u.pface) * t, size, row, if u.loan > 0.0 { 0.0 - 0.5 } else if u.life == .Fallen { std.f32.max(0.0, 0.35 - u.age * 2.0) } else { u.flash * 0.35 }, 1.0, c.x, c.y, c.z, 1.0 - fade * 0.98, 0.0, 0.0, i.to_f32(), 0.0 - 1.0])
+        s.add(empire.lore.body(u.kind), [x, y - fade * 0.4, z, u.pface + (u.face - u.pface) * t, size, row, if u.loan > 0.0 { 0.0 - 0.5 } else if u.life == .Fallen { std.f32.max(0.0, 0.35 - u.age * 2.0) } else { u.flash * 0.35 }, 1.0, c.x, c.y, c.z, 1.0 - fade * 0.98, 0.0, 0.0, i.to_f32(), 0.0 - 1.0])
         if u.life != .Alive { continue }
         let chosen = holds(picked, .Unit(empire.sim.ref_unit(w, i)))
         if chosen { let q = ring_colour(u.owner); mark(mut s, x, z, k.size * 1.35 + 0.22, 0.0, q.x, q.y, q.z, 0.95, 0.0, 0.0, 0.0) }
@@ -529,10 +529,10 @@ pub fn chart(mut s: Scene, w: empire.sim.World, mut out: [u8]) {
     for u in w.units {
         if u.life != .Alive || (u.owner != 0 && !empire.sim.visible(w, u.x, u.z)) { continue }
         let c = map_colour(u.owner)
-        dot(mut out, u.x, u.z, if u.kind >= 20 || u.kind == empire.lore.LORD { 2 } else { 1 }, c.mix(empire.geo.v(255.0, 255.0, 255.0), 0.35))
+        dot(mut out, u.x, u.z, if u.kind == 20 || u.kind == empire.lore.WYRM || u.kind == empire.lore.LORD { 2 } else { 1 }, c.mix(empire.geo.v(255.0, 255.0, 255.0), 0.35))
     }
 }
-priv fn map_colour(side: u64) -> empire.geo.V3 { match side { 0 => empire.geo.v(196.0, 24.0, 30.0), 1 => empire.geo.v(66.0, 110.0, 210.0), 2 => empire.geo.v(104.0, 170.0, 74.0), 3 => empire.geo.v(222.0, 134.0, 44.0), 4 => empire.geo.v(150.0, 120.0, 104.0), 5 => empire.geo.v(126.0, 146.0, 92.0), _ => empire.geo.v(240.0, 90.0, 30.0) } }
+priv fn map_colour(side: u64) -> empire.geo.V3 { match side { 0 => empire.geo.v(196.0, 24.0, 30.0), 1 => empire.geo.v(66.0, 110.0, 210.0), 2 => empire.geo.v(104.0, 170.0, 74.0), 3 => empire.geo.v(222.0, 134.0, 44.0), 4 => empire.geo.v(150.0, 120.0, 104.0), 5 => empire.geo.v(126.0, 146.0, 92.0), 6 => empire.geo.v(240.0, 90.0, 30.0), _ => empire.geo.v(150.0, 128.0, 92.0) } }
 priv fn dot(mut out: [u8], x: f32, z: f32, r: u64, c: empire.geo.V3) {
     let (cx, cz) = (x.to_u64(), z.to_u64())
     for q in cz.saturating_sub(r)..std.num.min(cz + r, 191) {

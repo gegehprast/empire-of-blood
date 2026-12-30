@@ -25,7 +25,20 @@ All the peoples hate vampires. Dwarves and elves fight each other; humans are
 the dwarves' friends and neutral toward the elves. `bond` in `src/lore.blood`
 sets this.
 
-A game cannot be saved. It pauses when you press Escape or leave the tab.
+Wounded followers heal on land you hold. Deer and wild boar can be hunted for
+blood. `L` lists every follower and what they are doing.
+
+## Saves
+
+Games are saved in the browser: an autosave every minute and whenever the game
+pauses (the last three wars are kept), and your own with `Ctrl+S` or the menu.
+*Saved games* loads and deletes them.
+
+Clearing the browser's data deletes them, and another browser does not see
+them. *Back up all to a file* writes every save to one JSON file, and *Restore
+from a file* brings them back without replacing any that are there. The land is
+made again from its seed, so a change to `src/land.blood` breaks old saves:
+raise `VERSION` in `src/save.blood` with it.
 
 ## Where things are
 
@@ -34,6 +47,7 @@ A game cannot be saved. It pauses when you press Escape or leave the tab.
 | `src/lore.blood` | Names, costs and strengths. Balance the game here. |
 | `src/sim.blood` | The rules, at 20 steps a second |
 | `src/mind.blood` | The three rivals and the beasts' raids |
+| `src/save.blood` | Writing a game down and reading it back |
 | `src/land.blood`, `src/path.blood` | The land, and finding a way across it |
 | `src/geo.blood`, `src/figures.blood`, `src/masonry.blood`, `src/nature.blood` | Models and skeletons |
 | `src/scene.blood` | What each frame shows and sounds like |

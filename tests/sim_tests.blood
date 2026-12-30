@@ -38,7 +38,7 @@ test "a thrall raises a crypt, which makes room for more" {
     assert w.sides[0].wood == 100.0
     empire.sim.build(mut w, t[0], h)
     run(mut w, 40)
-    assert w.houses[h].built == 1.0
+    assert w.houses[h].built == 1.0 && w.houses[h].hp == empire.lore.house(empire.lore.CRYPT).hp
     assert w.sides[0].room == room + 10
 }
 
@@ -280,4 +280,82 @@ test "idle fighters join a comrade's fight beyond their own sight, but Hold stil
         run(mut w, 8)
         if order == .Hold { assert apart(w, man, ghoul) > gap - 0.8 } else { assert apart(w, man, ghoul) < 3.0 }
     }
+}
+
+test "followers heal on their own land once the fight is over, rivals more slowly" {
+    let w = empire.sim.World.new(7, 1)
+    let (home, open) = (w.lands[12], w.lands[13])
+    for i in 0..w.units.len() { w.units[i].life = .Free }
+    let mine = empire.sim.spawn(mut w, 8, 1, w.lands[15].x + 9.0, w.lands[15].z)
+    let ghoul = empire.sim.spawn(mut w, empire.lore.GHOUL, 0, home.x + 9.0, home.z)
+    let away = empire.sim.spawn(mut w, empire.lore.GHOUL, 0, open.x + 9.0, open.z)
+    let hurt = empire.sim.spawn(mut w, empire.lore.GHOUL, 0, home.x, home.z + 9.0)
+    for i in [mine, ghoul, away, hurt] { empire.sim.halt(mut w, i, .Hold); w.units[i].hp = 20.0 }
+    for _ in 0..200 { w.units[hurt].calm = 0.0; empire.sim.tick(mut w) }
+    // Ten seconds: a fifth of its health at home, almost nothing elsewhere or in a fight.
+    assert (w.units[ghoul].hp - 42.0).abs() < 2.0
+    assert w.units[away].hp < 21.0 && w.units[hurt].hp < 21.0
+    assert (w.units[mine].hp - 31.6).abs() < 1.0
+}
+
+test "hunters go through a herd by themselves, for blood but not for glory" {
+    let w = empire.sim.World.new(7, 1)
+    for i in 0..w.units.len() { w.units[i].life = .Free }
+    let l = w.lands[12]
+    let first = empire.sim.spawn(mut w, empire.lore.BOAR, 7, l.x + 9.0, l.z + 6.0)
+    let next = empire.sim.spawn(mut w, empire.lore.DEER, 7, l.x + 11.0, l.z + 9.0)
+    let a = empire.sim.spawn(mut w, empire.lore.GHOUL, 0, l.x + 7.0, l.z + 7.0)
+    let b = empire.sim.spawn(mut w, empire.lore.GHOUL, 0, l.x + 7.0, l.z + 9.0)
+    let (g1, g2) = (empire.sim.ref_unit(w, first), empire.sim.ref_unit(w, next))
+    // Left alone, fighters and game ignore each other.
+    let blood = w.sides[0].blood
+    run(mut w, 5)
+    assert w.units[first].hp == 85.0 && w.sides[0].kills == 0
+    for i in [a, b] { empire.sim.attack(mut w, i, .Unit(g1)) }
+    run(mut w, 50)
+    assert empire.sim.unit_of(w, g1) == .None && empire.sim.unit_of(w, g2) == .None
+    assert w.sides[0].blood >= blood + 16.0
+    assert w.sides[0].kills == 0
+    assert empire.sim.unit_of(w, empire.sim.ref_unit(w, a)).is_some()
+}
+
+priv fn herds(w: empire.sim.World) -> u64 { let n: u64 = 0; for u in w.units { if u.life == .Alive && empire.lore.prey(u.kind) { n += 1 } }; n }
+test "a struck deer runs, and herds grow back but not beside lairs" {
+    let w = empire.sim.World.new(7, 1)
+    let full = herds(w)
+    assert full > 30
+    for u in w.units { if empire.lore.prey(u.kind) { let o = empire.land.first_owner(w.ground.land[empire.sim.at(u.x, u.z)].to_u64()); assert o < 4 || o == 7 } }
+    let deer: u64 = 0
+    for i in 0..w.units.len() { if w.units[i].kind == empire.lore.DEER { deer = i } }
+    let was = w.units[deer]
+    let foe = empire.sim.spawn(mut w, empire.lore.GHOUL, 0, was.x + 1.0, was.z)
+    empire.sim.halt(mut w, foe, .Hold)
+    empire.sim.wound(mut w, deer, 5.0, 0, .Unit(empire.sim.ref_unit(w, foe)))
+    run(mut w, 3)
+    assert (w.units[deer].x - was.x).hypot(w.units[deer].z - was.z) > 4.0
+    for i in 0..w.units.len() { if empire.lore.prey(w.units[i].kind) { w.units[i].life = .Free } }
+    run(mut w, 85)
+    assert herds(w) >= 16
+}
+
+test "a thrall goes back to its mine or its trees after building and mending" {
+    let w = empire.sim.World.new(7, 1)
+    let h = hall(mut w, 0)
+    let t = mine(w, empire.lore.THRALL)
+    let gold = w.lands[12].mine
+    let .Some(tree) = empire.sim.tree_near(w, w.lands[12].x, w.lands[12].z, 40.0) else { assert false; return }
+    empire.sim.gather(mut w, t[0], 1, gold)
+    empire.sim.gather(mut w, t[1], 2, tree)
+    run(mut w, 3)
+    w.houses[h].hp = 700.0
+    for i in 0..2 { empire.sim.build(mut w, t[i], h) }
+    run(mut w, 40)
+    assert w.houses[h].hp == empire.lore.house(empire.lore.HALL).hp
+    assert w.units[t[0]].order == .Gather && w.units[t[0]].job == 1 && w.units[t[0]].site == gold
+    assert w.units[t[1]].order == .Gather && w.units[t[1]].job == 2
+}
+
+test "gentler rivals keep smaller armies and wait before raising champions" {
+    for level in 0..2 { assert empire.mind.army_cap(level, 10) < empire.mind.army_cap(level + 1, 10) && empire.mind.heavy_from(level) > empire.mind.heavy_from(level + 1) }
+    assert empire.mind.army_cap(1, 10) <= 18
 }

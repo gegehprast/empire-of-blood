@@ -10,13 +10,13 @@ priv const NONE: u32 = 0xFFFFFFFF
 priv const GRID: u64 = 48
 
 /// Points at a unit or house, and stops matching once its slot is reused.
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub struct Ref { pub slot: u32 = 0, pub gen: u32 = 0 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub enum Mark { None, Unit { r: Ref }, House { r: Ref } }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub enum Order {
     /// Stand, and defend this spot.
     Idle
@@ -32,10 +32,10 @@ pub enum Order {
 }
 
 /// Life of a slot: free, living, or fallen and fading.
-@derive(Copy, Eq)
+@derive(Copy, Eq, std.Json)
 pub enum Life { Free, Alive, Fallen }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Unit {
     pub kind: u64, pub owner: u64, pub life: Life, pub gen: u32
     pub x: f32, pub z: f32, pub px: f32, pub pz: f32
@@ -54,7 +54,7 @@ pub struct Unit {
     pub wound: bool = false
     /// 1 gold, 2 timber.
     pub load: f32 = 0.0, pub cargo: u64 = 0
-    /// 1 a mine (house slot), 2 a tree.
+    /// Its latest work: 1 a mine (house slot), 2 a tree. Kept while it builds, to go back to.
     pub job: u64 = 0, pub site: u64 = 0
     pub stuck: f32 = 0.0
     pub age: f32 = 0.0
@@ -62,9 +62,11 @@ pub struct Unit {
     /// Seconds left for the summoned; 0 means it stays.
     pub loan: f32 = 0.0
     pub hurt_by: Mark = .None
+    /// Seconds since it last struck or was struck.
+    pub calm: f32 = 60.0
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct House {
     pub kind: u64, pub owner: u64, pub life: Life, pub gen: u32
     pub cx: u64, pub cz: u64, pub x: f32, pub z: f32
@@ -73,33 +75,33 @@ pub struct House {
     /// Seconds since it was last struck.
     pub calm: f32 = 60.0
     pub hp: f32, pub built: f32 = 1.0
-    pub queue: [u64; 6], pub queued: u64 = 0, pub done: f32 = 0.0
+    pub queue: empire.save.Six, pub queued: u64 = 0, pub done: f32 = 0.0
     pub rx: f32 = 0.0, pub rz: f32 = 0.0, pub rally: bool = false
     pub cool: f32 = 0.0, pub busy: u64 = 0, pub was_busy: u64 = 0
     pub age: f32 = 0.0, pub flash: f32 = 0.0
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Land { pub x: f32, pub z: f32, pub owner: u64, pub claimer: u64 = 7, pub claim: f32 = 0.0, pub spread: f32 = 0.0, pub mine: u64 = 0, pub alarm: f32 = 0.0 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Side {
     pub gold: f32 = 200.0, pub wood: f32 = 160.0, pub blood: f32 = 40.0
     pub pop: u64 = 0, pub room: u64 = 0
-    pub powers: [u64; 3]
+    pub powers: empire.save.Three
     pub study: u64 = 9, pub studied: f32 = 0.0
     pub fallen: bool = false
     pub kills: u64 = 0, pub losses: u64 = 0, pub made: u64 = 0
     pub lord: Ref = Ref {}
     pub lord_wait: f32 = 0.0
-    pub arts: [f32; 3]
+    pub arts: empire.save.Waits
     pub thrift: f32 = 1.0
     pub mind: empire.mind.Mind = empire.mind.Mind {}
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Shot { pub x: f32, pub y: f32, pub z: f32, pub sx: f32, pub sy: f32, pub sz: f32, pub tx: f32, pub ty: f32, pub tz: f32, pub t: f32, pub span: f32, pub what: empire.lore.Missile, pub hit: f32, pub splash: f32, pub siege: f32, pub owner: u64, pub from: Mark, pub to: Mark }
-@derive(Copy)
+@derive(Copy, std.Json)
 pub struct Storm { pub x: f32, pub z: f32, pub left: f32, pub owner: u64 }
 
 /// What happened, for eyes and ears.
@@ -137,6 +139,8 @@ pub struct World {
     pub seen: Vec<u8>
     pub sight: Vec<u8>
     pub raids: [f32; 3]
+    /// Cells whose rocks and graves were cleared for a building.
+    pub cleared: Vec<u32>
     /// Whose land the dragon burnt last.
     pub burnt: u64
 }
@@ -149,14 +153,15 @@ pub fn World.new(seed: u64, level: u64) -> World {
         rooted: Vec.filled<u32>(SIZE * SIZE, 0), site: Vec.filled<u16>(SIZE * SIZE, 0), tight: Vec.filled<u8>(SIZE * SIZE, 0)
         fields: [], budget: 0, walls_at: 0, heads: [], nexts: []
         seen: Vec.filled<u8>(96 * 96, 0), sight: Vec.filled<u8>(96 * 96, 0)
-        raids: [150.0, 330.0, 900.0], burnt: 7
+        raids: [150.0, 330.0, 900.0], burnt: 7, cleared: []
         ground: move ground
     }
     for i in 0..w.ground.trees.len() { let t = w.ground.trees[i]; w.rooted[at(t.x, t.z)] = (i + 1).to_u32() }
     for s in 0..empire.lore.SIDES {
-        let thrift: f32 = if s == 0 || s > 3 { 1.0 } else { match level { 0 => 0.55, 1 => 0.85, _ => 1.2 } }
-        w.sides.push(Side { thrift: thrift, powers: [0, 0, 0], arts: [0.0, 0.0, 0.0] })
+        let thrift: f32 = if s == 0 || s > 3 { 1.0 } else { match level { 0 => 0.40, 1 => 0.60, _ => 1.0 } }
+        w.sides.push(Side { thrift: thrift, powers: empire.save.Three { v: [0, 0, 0] }, arts: empire.save.Waits { v: [0.0, 0.0, 0.0] } })
     }
+    w.sides[0].gold = 300.0
     for i in 0..16 {
         let s = w.ground.seats[i]
         let owner = empire.land.first_owner(i)
@@ -164,6 +169,7 @@ pub fn World.new(seed: u64, level: u64) -> World {
         settle(mut w, i, owner)
     }
     for i in 0..SIZE * SIZE { hem(mut w, i) }
+    for l in 0..16 { for _ in 0..HERD { graze(mut w, l) } }
     look(mut w)
     w
 }
@@ -255,7 +261,7 @@ pub fn open_near(w: World, x: f32, z: f32) -> (f32, f32) {
 }
 
 /// Note how walled-in a cell is, so that paths keep off the walls.
-priv fn hem(mut w: World, i: u64) {
+pub fn hem(mut w: World, i: u64) {
     let n = SIZE
     let (x, z) = (i % n, i / n)
     if x == 0 || z == 0 || x + 1 >= n || z + 1 >= n { return }
@@ -306,7 +312,7 @@ priv fn stand(mut w: World, kind: u64, turn: u64, owner: u64, x: f32, z: f32) ->
     let slot = w.houses.len()
     for i in 0..w.houses.len() { if w.houses[i].life == .Free { slot = i; break } }
     let gen: u32 = if slot < w.houses.len() { w.houses[slot].gen + 1 } else { 1 }
-    let h = House { kind: kind, owner: owner, life: .Alive, gen: gen, cx: 0, cz: 0, x: x, z: z, w: k.w, d: k.d, hp: k.hp, queue: [0, 0, 0, 0, 0, 0] }
+    let h = House { kind: kind, owner: owner, life: .Alive, gen: gen, cx: 0, cz: 0, x: x, z: z, w: k.w, d: k.d, hp: k.hp, queue: empire.save.Six { v: [0, 0, 0, 0, 0, 0] } }
     if slot < w.houses.len() { w.houses[slot] = h } else { w.houses.push(h) }
     root(mut w, slot, turn, x, z)
     slot
@@ -335,7 +341,7 @@ priv fn root(mut w: World, slot: u64, turn: u64, x: f32, z: f32) {
     for p in props {
         let near = (p.x - h.x).abs() < kw.to_f32() * 0.5 + 1.0 && (p.z - h.z).abs() < kd.to_f32() * 0.5 + 1.0
         if near && p.kind == empire.nature.ROCK { let c = at(p.x, p.z); if w.ground.wall[c] == 1 { w.ground.wall[c] = 0 } }
-        if !near { w.ground.props.push(p) }
+        if near { w.cleared.push(at(p.x, p.z).to_u32()) } else { w.ground.props.push(p) }
     }
     rehem(mut w, cx, cz, kw, kd)
     w.walls_at = w.ticks
@@ -450,14 +456,14 @@ pub fn train(mut w: World, slot: u64, kind: u64) -> bool {
     let k = empire.lore.unit(kind)
     if !afford(w, h.owner, k.gold, k.wood, k.blood) { return false }
     pay(mut w, h.owner, k.gold, k.wood, k.blood)
-    w.houses[slot].queue[h.queued] = kind
+    w.houses[slot].queue.v[h.queued] = kind
     w.houses[slot].queued += 1
     true
 }
 pub fn untrain(mut w: World, slot: u64) {
     let h = w.houses[slot]
     if h.queued == 0 { return }
-    let k = empire.lore.unit(h.queue[h.queued - 1])
+    let k = empire.lore.unit(h.queue.v[h.queued - 1])
     w.sides[h.owner].gold += k.gold.to_f32()
     w.sides[h.owner].wood += k.wood.to_f32()
     w.sides[h.owner].blood += k.blood.to_f32()
@@ -467,7 +473,7 @@ pub fn untrain(mut w: World, slot: u64) {
 
 pub fn study(mut w: World, side: u64, power: u64) -> bool {
     let s = w.sides[side]
-    let level = s.powers[power]
+    let level = s.powers.v[power]
     if s.study < 3 || level >= 3 { return false }
     let (gold, blood) = (empire.lore.power_gold(level), empire.lore.power_blood(level))
     if !afford(w, side, gold, 0, blood) { return false }
@@ -536,7 +542,6 @@ pub fn gather(mut w: World, i: u64, job: u64, site: u64) {
 }
 pub fn build(mut w: World, i: u64, house: u64) {
     w.units[i].order = .Raise
-    w.units[i].site = house
     w.units[i].target = .House(ref_house(w, house))
     w.units[i].stuck = 0.0
 }
@@ -546,7 +551,7 @@ pub fn build(mut w: World, i: u64, house: u64) {
 /// How hard and how fast a creature is right now: the dark favours some.
 pub fn vigour(w: World, owner: u64) -> f32 {
     let n = night(w)
-    let power = 1.0 + 0.15 * w.sides[owner].powers[0].to_f32()
+    let power = 1.0 + 0.15 * w.sides[owner].powers.v[0].to_f32()
     if owner == 0 { return power * (0.95 + 0.30 * n) }
     if owner == 4 { return 0.95 + 0.4 * n }
     power
@@ -556,14 +561,16 @@ pub fn wound(mut w: World, i: u64, amount: f32, by: u64, from: Mark) {
     let u = w.units[i]
     if u.life != .Alive { return }
     let k = empire.lore.unit(u.kind)
-    let armour = k.armour + 2.0 * w.sides[u.owner].powers[1].to_f32()
+    let armour = k.armour + 2.0 * w.sides[u.owner].powers.v[1].to_f32()
     let hp = u.hp - std.f32.max(amount - armour, amount * 0.15)
     w.units[i].flash = 1.0
     w.units[i].hurt_by = from
+    w.units[i].calm = 0.0
     if hp > 0.0 {
         w.units[i].hp = hp
+        if u.kind == empire.lore.DEER && u.calm > 2.0 { bolt(mut w, i, from) }
         if w.ticks % 3 == 0 { tell(mut w, .Bleed, u.x, u.z, u.kind, 0) }
-        if u.owner == 0 { alarm(mut w, u.x, u.z) }
+        if u.owner == 0 && by != 7 { alarm(mut w, u.x, u.z) }
         return
     }
     fell(mut w, i, by)
@@ -581,9 +588,9 @@ priv fn fell(mut w: World, i: u64, by: u64) {
     w.sides[u.owner].losses += 1
     tell(mut w, .Death, u.x, u.z, u.kind, u.owner)
     if by < 4 && by != u.owner {
-        w.sides[by].kills += 1
-        let harvest = 1.0 + 0.4 * w.sides[by].powers[2].to_f32()
-        w.sides[by].blood += (3.0 + 4.0 * k.pop.to_f32()) * harvest
+        if !empire.lore.prey(u.kind) { w.sides[by].kills += 1 }
+        let harvest = 1.0 + 0.4 * w.sides[by].powers.v[2].to_f32()
+        w.sides[by].blood += empire.lore.blood_of(u.kind) * harvest
         if u.owner >= 4 { w.sides[by].gold += 25.0 * k.pop.to_f32() }
     }
     if u.kind == empire.lore.LORD {
@@ -645,7 +652,7 @@ priv fn collapse(mut w: World, side: u64, x: f32, z: f32) {
 priv fn burst(mut w: World, x: f32, z: f32, r: f32, hit: f32, siege: f32, by: u64, from: Mark) {
     for i in 0..w.units.len() {
         let u = w.units[i]
-        if u.life != .Alive || !foes(by, u.owner) { continue }
+        if u.life != .Alive || (!foes(by, u.owner) && !empire.lore.prey(u.kind)) { continue }
         let d = (u.x - x).hypot(u.z - z) - empire.lore.unit(u.kind).size
         if d < r { wound(mut w, i, hit * (1.0 - 0.5 * std.f32.max(d, 0.0) / r), by, from) }
     }
@@ -715,7 +722,7 @@ pub fn spot(w: World, owner: u64, x: f32, z: f32, r: f32, houses: bool, sky: boo
 }
 
 /// What the player's side can see.
-priv fn look(mut w: World) {
+pub fn look(mut w: World) {
     for i in 0..w.sight.len() { w.sight[i] = 0 }
     for i in 0..w.units.len() { let u = w.units[i]; if u.life == .Alive && u.owner == 0 { reveal(mut w, u.x, u.z, empire.lore.unit(u.kind).sight) } }
     for i in 0..w.houses.len() { let h = w.houses[i]; if h.life == .Alive && h.owner == 0 { reveal(mut w, h.x, h.z, empire.lore.house(h.kind).sight) } }
@@ -832,7 +839,7 @@ priv fn comrade(w: World, i: u64, u: Unit) -> Mark {
                 let q = w.units[j]
                 if j == i || q.life != .Alive || q.owner != u.owner || q.order == .Go || q.order == .Gather || q.order == .Raise { continue }
                 let (x, z): (f32, f32) = match q.target {
-                    .Unit(r) => { let .Some(t) = unit_of(w, r) else { continue }; (w.units[t].x, w.units[t].z) }
+                    .Unit(r) => { let .Some(t) = unit_of(w, r) else { continue }; if empire.lore.prey(w.units[t].kind) { continue }; (w.units[t].x, w.units[t].z) }
                     .House(r) => { let .Some(t) = house_of(w, r) else { continue }; (w.houses[t].x, w.houses[t].z) }
                     .None => continue
                 }
@@ -848,6 +855,9 @@ priv fn comrade(w: World, i: u64, u: Unit) -> Mark {
     found
 }
 
+/// Whether a creature heals: out of the fight, on land its own side holds.
+pub fn resting(w: World, u: Unit) -> bool { u.owner < 4 && u.calm >= LULL && w.lands[w.ground.land[at(u.x, u.z)].to_u64()].owner == u.owner }
+
 priv fn act(mut w: World, i: u64) {
     let u = w.units[i]
     let k = empire.lore.unit(u.kind)
@@ -857,11 +867,13 @@ priv fn act(mut w: World, i: u64) {
     u.cool = std.f32.max(u.cool - DT, 0.0)
     u.flash = std.f32.max(u.flash - DT * 5.0, 0.0)
     u.age += DT
+    u.calm += DT
     if u.loan > 0.0 {
         u.loan -= DT
         if u.loan <= 0.0 { w.units[i] = u; fell(mut w, i, 7); return }
     }
     let mend = k.mend + (if u.owner == 0 { night(w) * 0.9 } else { 0.0 })
+    if resting(w, u) { mend += k.hp * empire.lore.rest_rate(u.owner) }
     u.hp = std.f32.min(u.hp + mend * DT, k.hp)
 
     // Mid-swing: land the blow, and stand still until it is done.
@@ -883,6 +895,14 @@ priv fn act(mut w: World, i: u64) {
     let near = (w.ticks + i) % 6 == 0
     let quarrel = u.order == .Idle || u.order == .Hunt || u.order == .Hold
     let keep = match u.target { .Unit(r) => unit_of(w, r).is_some(), .House(r) => house_of(w, r).is_some(), .None => false }
+    if !keep && u.order == .Strike {
+        // A hunter goes on to the next beast near by, unless a real enemy is about.
+        let slot: u64 = match u.target { .Unit(r) => r.slot.to_u64(), _ => w.units.len() }
+        if slot < w.units.len() && empire.lore.prey(w.units[slot].kind) && spot(w, u.owner, u.x, u.z, NOTICE, false, true) == .None {
+            u.target = game_near(w, u.x, u.z, 16.0)
+            keep = u.target != .None
+        }
+    }
     if !keep { u.target = .None; if u.order == .Strike { u.order = .Hunt; u.gx = u.x; u.gz = u.z; u.fx = u.x; u.fz = u.z } }
     if quarrel && near && !k.works {
         let eye = if u.order == .Hunt { NOTICE + 1.0 } else if u.order == .Hold { k.reach + k.size + 0.6 } else if u.owner >= 4 { std.f32.max(k.reach + 2.0, 8.5) } else { NOTICE }
@@ -956,6 +976,7 @@ priv fn engage(mut w: World, i: u64, busy: bool) -> Step {
             w.units[i].clip = if k.missile == .Hex { .Cast } else { .Strike }
             w.units[i].clip_t = 0.0
             w.units[i].wound = false
+            w.units[i].calm = 0.0
             if k.missile == .Hex { tell(mut w, .HexCast, u.x, u.z, 0, 0) }
         }
         return Step {}
@@ -1134,7 +1155,7 @@ priv fn raise(mut w: World, i: u64) -> Step {
     if h.built < 1.0 {
         let share = DT / k.time
         w.houses[j].built = std.f32.min(h.built + share, 1.0)
-        w.houses[j].hp = std.f32.min(h.hp + share * k.hp * 0.96, k.hp)
+        w.houses[j].hp = std.f32.min(h.hp + share * k.hp * 0.97, k.hp)
         if w.houses[j].built >= 1.0 { tell(mut w, .HouseDone, h.x, h.z, h.kind, h.owner); rest(mut w, i) }
     } else if h.hp < k.hp {
         // Quick work once the blows stop, but no one can outbuild a siege.
@@ -1155,12 +1176,19 @@ priv fn rest(mut w: World, i: u64) {
         let h = w.houses[j]
         if h.life == .Alive && h.owner == u.owner && h.built < 1.0 && (h.x - u.x).hypot(h.z - u.z) < 18.0 { build(mut w, i, j); return }
     }
+    // Then back to its latest work, or to a tree when it had none.
+    if u.job == 1 && w.houses[u.site].life == .Alive { gather(mut w, i, 1, u.site); return }
+    if u.job == 2 {
+        let t = w.ground.trees[u.site]
+        if t.wood > 0 { gather(mut w, i, 2, u.site); return }
+        if tree_near(w, t.x, t.z, 16.0) is .Some(n) { gather(mut w, i, 2, n); return }
+    }
     if tree_near(w, u.x, u.z, 14.0) is .Some(t) { gather(mut w, i, 2, t) }
 }
 
 /// Move the body: steer, keep apart from others, slide along walls, and animate.
 priv fn glide(mut w: World, mut u: Unit, k: empire.lore.Unit, i: u64, step: Step, busy: bool) {
-    let pace = k.speed * (if u.owner == 0 { 1.0 + 0.08 * night(w) } else if u.owner == 4 { 0.9 + 0.2 * night(w) } else { 1.0 }) * (if u.load >= 10.0 { 0.88 } else { 1.0 })
+    let pace = k.speed * (if u.owner == 0 { 1.0 + 0.08 * night(w) } else if u.owner == 4 { 0.9 + 0.2 * night(w) } else { 1.0 }) * (if u.load >= 10.0 { 0.88 } else if u.owner == 7 && u.calm > 6.0 { 0.28 } else { 1.0 })
     let (wx, wz): (f32, f32) = if step.go { (step.dx * pace, step.dz * pace) } else { (0.0, 0.0) }
     u.vx += (wx - u.vx) * 0.38
     u.vz += (wz - u.vz) * 0.38
@@ -1234,7 +1262,7 @@ priv fn tend(mut w: World, i: u64) {
     if h.life == .Fallen { if h.age > 7.0 { w.houses[i].life = .Free }; return }
     if h.life != .Alive || h.built < 1.0 || h.owner == 7 { return }
     if h.queued > 0 {
-        let kind = h.queue[0]
+        let kind = h.queue.v[0]
         let u = empire.lore.unit(kind)
         if h.done >= u.train {
             if room_left(w, h.owner, u.pop) {
@@ -1244,7 +1272,7 @@ priv fn tend(mut w: World, i: u64) {
                 let s = spawn(mut w, kind, h.owner, h.x + a.sin() * far, std.f32.min(h.z + a.cos() * far, 188.0))
                 w.units[s].face = a
                 greet(mut w, s, i, rx, rz)
-                for q in 1..6 { w.houses[i].queue[q - 1] = h.queue[q] }
+                for q in 1..6 { w.houses[i].queue.v[q - 1] = h.queue.v[q] }
                 w.houses[i].queued = h.queued - 1
                 w.houses[i].done = 0.0
                 tell(mut w, .Trained, h.x, h.z, kind, h.owner)
@@ -1352,7 +1380,7 @@ priv fn claim(mut w: World, slice: f32) {
 /// 1 no Lord, 2 not ready, 3 too little blood, 4 too far, 5 nothing to raise.
 pub fn art(mut w: World, which: u64, x: f32, z: f32) -> u64 {
     let .Some(i) = unit_of(w, w.sides[0].lord) else { return 1 }
-    if w.sides[0].arts[which] > 0.0 { return 2 }
+    if w.sides[0].arts.v[which] > 0.0 { return 2 }
     let cost = empire.lore.art_cost(which).to_f32()
     if w.sides[0].blood < cost { return 3 }
     let u = w.units[i]
@@ -1389,9 +1417,80 @@ pub fn art(mut w: World, which: u64, x: f32, z: f32) -> u64 {
         }
     }
     w.sides[0].blood -= cost
-    w.sides[0].arts[which] = empire.lore.art_wait(which)
+    w.sides[0].arts.v[which] = empire.lore.art_wait(which)
     if which != empire.lore.BATS { w.units[i].clip = .Cast; w.units[i].clip_t = 0.0; w.units[i].wound = true }
     0
+}
+
+// ---------- game ----------
+
+/// Deer and boar each open land feeds, and seconds between births.
+pub const HERD: u64 = 4
+priv const BIRTH: u64 = 40
+
+/// The nearest game to a point.
+pub fn game_near(w: World, x: f32, z: f32, r: f32) -> Mark {
+    let best = r
+    let found: Mark = .None
+    for i in 0..w.units.len() {
+        let u = w.units[i]
+        if u.life != .Alive || !empire.lore.prey(u.kind) { continue }
+        let d = (u.x - x).hypot(u.z - z)
+        if d < best { best = d; found = .Unit(ref_unit(w, i)) }
+    }
+    found
+}
+/// Put one more beast in a land, out of the player's sight if it can be. Lairs keep game away.
+priv fn graze(mut w: World, l: u64) {
+    let first = empire.land.first_owner(l)
+    if first >= 4 && first < 7 { return }
+    let a = w.lands[l]
+    for tries in 0..24 {
+        let turn = w.rng.range_f32(0.0, 6.28)
+        let r = w.rng.range_f32(11.0, 21.0)
+        let (x, z) = (a.x + turn.sin() * r, a.z + turn.cos() * r)
+        if x < 5.0 || z < 5.0 || x > 187.0 || z > 187.0 { continue }
+        let c = at(x, z)
+        if w.ground.wall[c] != 0 || w.ground.land[c].to_u64() != l || (tries < 16 && visible(w, x, z)) { continue }
+        let kind = if w.rng.below(5) < 3 { empire.lore.DEER } else { empire.lore.BOAR }
+        let s = spawn(mut w, kind, 7, x, z)
+        w.units[s].face = turn
+        return
+    }
+}
+/// Send a beast straight to a spot some way off. False when something is in between.
+priv fn stray(mut w: World, i: u64, turn: f32, far: f32) -> bool {
+    let u = w.units[i]
+    let (x, z) = (u.x + turn.sin() * far, u.z + turn.cos() * far)
+    if x < 5.0 || z < 5.0 || x > 187.0 || z > 187.0 || w.ground.wall[at(x, z)] != 0 { return false }
+    if !empire.path.clear(SIZE, w.ground.wall, u.x, u.z, x, z) { return false }
+    march(mut w, [i], x, z, .Go)
+    true
+}
+/// Run from whoever struck.
+priv fn bolt(mut w: World, i: u64, from: Mark) {
+    let u = w.units[i]
+    let away = w.rng.range_f32(0.0, 6.28)
+    if from is .Unit(r) { if unit_of(w, r) is .Some(j) { away = (u.x - w.units[j].x).atan2(u.z - w.units[j].z) } }
+    for lean in [0.0f32, 0.6, -0.6, 1.2, -1.2, 2.0, -2.0] { if stray(mut w, i, away + lean, 6.0) { return } }
+}
+/// Once a second: beasts wander, and herds grow back.
+priv fn wild(mut w: World) {
+    let herd: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..w.units.len() {
+        let u = w.units[i]
+        if u.life != .Alive || !empire.lore.prey(u.kind) { continue }
+        let l = w.ground.land[at(u.x, u.z)].to_u64()
+        herd[l] += 1
+        if u.order != .Idle || u.target != .None || w.rng.below(8) != 0 { continue }
+        // Never far from the middle of a land, so that herds stay spread out.
+        let a = w.lands[l]
+        let d = (a.x - u.x).hypot(a.z - u.z)
+        let turn = if d > 21.0 { (a.x - u.x).atan2(a.z - u.z) + w.rng.range_f32(-0.6, 0.6) } else { w.rng.range_f32(0.0, 6.28) }
+        let far = w.rng.range_f32(2.0, 6.0)
+        let _ = stray(mut w, i, turn, far)
+    }
+    if w.ticks / 20 % BIRTH == 0 { for l in 0..16 { if herd[l] < HERD { graze(mut w, l) } } }
 }
 
 // ---------- the turn of the world ----------
@@ -1447,15 +1546,15 @@ priv fn second(mut w: World) {
         if w.sides[s].fallen { continue }
         let n = count[s].to_f32()
         w.sides[s].gold += 0.28 * n * w.sides[s].thrift
-        w.sides[s].blood += 0.10 * n * (if s == 0 { 1.0 + 0.4 * w.sides[s].powers[2].to_f32() } else { 2.0 * w.sides[s].thrift })
-        for a in 0..3 { w.sides[s].arts[a] = std.f32.max(w.sides[s].arts[a] - 1.0, 0.0) }
+        w.sides[s].blood += 0.10 * n * (if s == 0 { 1.0 + 0.4 * w.sides[s].powers.v[2].to_f32() } else { 2.0 * w.sides[s].thrift })
+        for a in 0..3 { w.sides[s].arts.v[a] = std.f32.max(w.sides[s].arts.v[a] - 1.0, 0.0) }
         if w.sides[s].study < 3 {
             w.sides[s].studied += 1.0
             if w.sides[s].studied >= 35.0 {
                 let p = w.sides[s].study
-                w.sides[s].powers[p] += 1
+                w.sides[s].powers.v[p] += 1
                 w.sides[s].study = 9
-                if s == 0 { tell(mut w, .PowerDone, 0.0, 0.0, p, w.sides[s].powers[p]) }
+                if s == 0 { tell(mut w, .PowerDone, 0.0, 0.0, p, w.sides[s].powers.v[p]) }
             }
         }
         if s > 0 && w.ticks % 40 == s * 20 % 40 { empire.mind.think(mut w, s) }
@@ -1475,5 +1574,6 @@ priv fn second(mut w: World) {
         }
     }
     empire.mind.beasts(mut w)
+    wild(mut w)
     if count[0] == 16 && w.sides[1].fallen && w.sides[2].fallen && w.sides[3].fallen { w.over = 1; tell(mut w, .Won, 96.0, 96.0, 0, 0) }
 }

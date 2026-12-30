@@ -1,0 +1,178 @@
+namespace empire.save
+
+// Writing a game down as text, and reading it back. The land itself is made
+// again from its seed, so only what has changed since is kept.
+
+/// Raise this when old saves can no longer be understood. New fields that have
+/// a default do not need it.
+pub const VERSION: u64 = 1
+
+// Short lists of fixed length, which std.Json cannot write by itself.
+@derive(Copy)
+pub struct Six { pub v: [u64; 6] }
+@derive(Copy)
+pub struct Three { pub v: [u64; 3] }
+@derive(Copy)
+pub struct Waits { pub v: [f32; 3] }
+
+impl std.Json for Six {
+    fn to_json(x: Six, mut out: [u8], mut at: u64) { let l: Vec<u64> = []; for q in x.v { l.push(q) }; std.Json.to_json(l, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Six fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Six fails { std.json.Bad } {
+        let l: Vec<u64> = std.Json.from_json_at(bytes, mut at, depth)?
+        let s = Six { v: [0, 0, 0, 0, 0, 0] }
+        for i in 0..std.num.min(l.len(), 6) { s.v[i] = l[i] }
+        s
+    }
+    fn absent() -> Six fails { std.json.Bad } { Six { v: [0, 0, 0, 0, 0, 0] } }
+}
+impl std.Json for Three {
+    fn to_json(x: Three, mut out: [u8], mut at: u64) { let l: Vec<u64> = []; for q in x.v { l.push(q) }; std.Json.to_json(l, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Three fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Three fails { std.json.Bad } {
+        let l: Vec<u64> = std.Json.from_json_at(bytes, mut at, depth)?
+        let s = Three { v: [0, 0, 0] }
+        for i in 0..std.num.min(l.len(), 3) { s.v[i] = l[i] }
+        s
+    }
+    fn absent() -> Three fails { std.json.Bad } { Three { v: [0, 0, 0] } }
+}
+impl std.Json for Waits {
+    fn to_json(x: Waits, mut out: [u8], mut at: u64) { let l: Vec<f32> = []; for q in x.v { l.push(q) }; std.Json.to_json(l, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Waits fails { std.json.Bad } { std.Json.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Waits fails { std.json.Bad } {
+        let l: Vec<f32> = std.Json.from_json_at(bytes, mut at, depth)?
+        let s = Waits { v: [0.0, 0.0, 0.0] }
+        for i in 0..std.num.min(l.len(), 3) { s.v[i] = l[i] }
+        s
+    }
+    fn absent() -> Waits fails { std.json.Bad } { Waits { v: [0.0, 0.0, 0.0] } }
+}
+
+/// A felled tree still on its way down.
+@derive(Copy, std.Json)
+pub struct Falling { pub tree: u64, pub fall: f32 }
+
+@derive(std.Json)
+pub struct Game {
+    pub version: u64
+    pub seed: u64, pub level: u64, pub chance: u64
+    pub ticks: u64, pub clock: f32, pub over: u64
+    pub units: Vec<empire.sim.Unit>, pub houses: Vec<empire.sim.House>
+    pub lands: Vec<empire.sim.Land>, pub sides: Vec<empire.sim.Side>
+    pub shots: Vec<empire.sim.Shot>, pub storms: Vec<empire.sim.Storm>
+    /// Timber left in every tree, and those still falling.
+    pub timber: Vec<u64>, pub falling: Vec<Falling>
+    /// Runs of equal cells: what stands there, then how many cells.
+    pub wall: Vec<u32>
+    /// Runs of cells not yet seen, then seen, in turn.
+    pub seen: Vec<u32>
+    pub cleared: Vec<u32>
+    pub raids: Vec<f32>, pub burnt: u64
+    // The player's side of the table.
+    pub groups: Vec<Vec<empire.sim.Mark>>
+    pub goals: Vec<bool>
+}
+
+pub fn write(mut t: empire.table.Table) -> str {
+    // The dice start afresh from one throw, here as in the saved game.
+    let chance = t.w.rng.next()
+    t.w.rng = std.rand.seeded(chance)
+    let w = t.w
+    let g = Game {
+        version: VERSION, seed: w.seed, level: w.level, chance: chance, ticks: w.ticks, clock: w.clock, over: w.over
+        units: w.units.clone(), houses: w.houses.clone(), lands: w.lands.clone(), sides: w.sides.clone(), shots: w.shots.clone(), storms: w.storms.clone()
+        timber: [], falling: [], wall: [], seen: [], cleared: w.cleared.clone(), raids: [], burnt: w.burnt
+        groups: t.groups.clone(), goals: []
+    }
+    for i in 0..w.ground.trees.len() {
+        let q = w.ground.trees[i]
+        g.timber.push(q.wood)
+        if q.fall > 0.0 && q.fall < 9.0 { g.falling.push(Falling { tree: i, fall: q.fall }) }
+    }
+    let run: u32 = 0
+    for i in 0..w.ground.wall.len() {
+        run += 1
+        if i + 1 == w.ground.wall.len() || w.ground.wall[i + 1] != w.ground.wall[i] { g.wall.push(w.ground.wall[i].to_u32()); g.wall.push(run); run = 0 }
+    }
+    run = 0
+    let lit = false
+    for q in w.seen { if (q > 0) != lit { g.seen.push(run); run = 0; lit = q > 0 }; run += 1 }
+    g.seen.push(run)
+    for r in w.raids { g.raids.push(r) }
+    for q in t.goals { g.goals.push(q) }
+    std.json.encode(g)
+}
+
+/// The game a text describes, or None when it is no save, or a broken one.
+pub fn read(text: str, rigs: Vec<empire.figures.Rig>) -> Option<empire.table.Table> {
+    let g = std.json.decode<Game>(text) catch { _ => return .None }
+    if g.version != VERSION || g.level > 2 { return .None }
+    let ground = empire.land.make(g.seed)
+    if !whole(g, ground.trees.len()) { return .None }
+    let n = empire.sim.SIZE * empire.sim.SIZE
+    let w = empire.sim.World {
+        seed: g.seed, level: g.level, rng: std.rand.seeded(g.chance), ticks: g.ticks, clock: g.clock, over: g.over
+        units: g.units.clone(), houses: g.houses.clone(), lands: g.lands.clone(), sides: g.sides.clone(), shots: g.shots.clone(), storms: g.storms.clone(), events: []
+        rooted: Vec.filled<u32>(n, 0), site: Vec.filled<u16>(n, 0), tight: Vec.filled<u8>(n, 0)
+        fields: [], budget: 0, walls_at: g.ticks, heads: [], nexts: []
+        seen: [], sight: Vec.filled<u8>(96 * 96, 0)
+        raids: [g.raids[0], g.raids[1], g.raids[2]], burnt: g.burnt, cleared: g.cleared.clone()
+        ground: move ground
+    }
+    w.ground.wall.clear()
+    for i in 0..g.wall.len() / 2 { for _ in 0..g.wall[i * 2 + 1] { w.ground.wall.push(g.wall[i * 2].to_u8()) } }
+    for i in 0..g.seen.len() { for _ in 0..g.seen[i] { w.seen.push(if i % 2 == 1 { 255 } else { 0 }) } }
+    for i in 0..g.timber.len() {
+        w.ground.trees[i].wood = g.timber[i]
+        w.ground.trees[i].fall = if g.timber[i] == 0 { 9.0 } else { 0.0 }
+        if g.timber[i] > 0 { w.rooted[empire.sim.at(w.ground.trees[i].x, w.ground.trees[i].z)] = (i + 1).to_u32() }
+    }
+    for f in g.falling { w.ground.trees[f.tree].fall = f.fall }
+    for i in 0..w.houses.len() {
+        let h = w.houses[i]
+        if h.life == .Alive { for z in h.cz..h.cz + h.d { for x in h.cx..h.cx + h.w { w.site[z * empire.sim.SIZE + x] = (i + 1).to_u16() } } }
+    }
+    let bare = Vec.filled<bool>(n, false)
+    for c in g.cleared { bare[c.to_u64()] = true }
+    let props = std.mem.take(mut w.ground.props)
+    for p in props { if !bare[empire.sim.at(p.x, p.z)] { w.ground.props.push(p) } }
+    for i in 0..n { empire.sim.hem(mut w, i) }
+    empire.sim.look(mut w)
+    let t = empire.table.Table.of(move w, rigs)
+    for i in 0..std.num.min(g.groups.len(), 10) { t.groups[i] = g.groups[i].clone() }
+    for i in 0..std.num.min(g.goals.len(), 6) { t.goals[i] = g.goals[i] }
+    .Some(move t)
+}
+
+priv fn on(x: f32) -> bool { x >= 0.0 && x < 192.0 }
+/// Whether every number that is used to look something up points at something.
+priv fn whole(g: Game, trees: u64) -> bool {
+    let size = empire.sim.SIZE
+    if g.lands.len() != 16 || g.sides.len() != empire.lore.SIDES || g.raids.len() != 3 || g.timber.len() != trees { return false }
+    if g.units.len() > 6000 || g.houses.len() > 3000 || g.wall.len() % 2 != 0 || g.over > 2 || !(g.clock >= 0.0) || g.clock > 10000000.0 { return false }
+    for u in g.units {
+        if u.kind >= empire.lore.UNIT_KINDS || u.owner >= empire.lore.SIDES { return false }
+        if !on(u.x) || !on(u.z) || !on(u.px) || !on(u.pz) || !on(u.gx) || !on(u.gz) || !on(u.hx) || !on(u.hz) { return false }
+        if (u.order == .Go || u.order == .Hunt) && (!on(u.fx) || !on(u.fz)) { return false }
+        if (u.job == 1 && u.site >= g.houses.len()) || (u.job == 2 && u.site >= trees) || (u.order == .Gather && (u.job < 1 || u.job > 2)) { return false }
+    }
+    for h in g.houses {
+        if h.kind > empire.lore.NEST || h.owner >= empire.lore.SIDES || h.turn > 3 || h.queued > 6 { return false }
+        let (kw, kd) = empire.sim.spans(h.kind, h.turn)
+        if h.w != kw || h.d != kd || h.cx < 1 || h.cz < 1 || h.cx > size - kw - 1 || h.cz > size - kd - 1 || !on(h.x) || !on(h.z) { return false }
+        if h.rally && (!on(h.rx) || !on(h.rz)) { return false }
+        for i in 0..h.queued { if h.queue.v[i] >= empire.lore.UNIT_KINDS { return false } }
+    }
+    for l in g.lands { if l.owner > 7 || l.claimer > 7 || l.mine >= g.houses.len() || !on(l.x) || !on(l.z) { return false } }
+    for s in g.sides { if s.mind.siege > g.houses.len() || s.mind.by > 7 { return false }; for p in s.powers.v { if p > 3 { return false } } }
+    for s in g.shots { if !on(s.x) || !on(s.z) || !on(s.tx) || !on(s.tz) || s.owner >= empire.lore.SIDES || !(s.span > 0.0) { return false } }
+    for s in g.storms { if !on(s.x) || !on(s.z) || s.owner >= empire.lore.SIDES { return false } }
+    for f in g.falling { if f.tree >= trees { return false } }
+    for c in g.cleared { if c.to_u64() >= size * size { return false } }
+    let cells: u64 = 0
+    for i in 0..g.wall.len() / 2 { if g.wall[i * 2] > 3 { return false }; cells += g.wall[i * 2 + 1].to_u64() }
+    let spots: u64 = 0
+    for q in g.seen { spots += q.to_u64() }
+    cells == size * size && spots == 96 * 96
+}

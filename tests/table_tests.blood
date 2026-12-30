@@ -2,7 +2,7 @@ namespace empire.table_tests
 
 priv fn begin() -> empire.table.Table {
     let rigs: Vec<empire.figures.Rig> = []
-    for k in 0..22 { rigs.push(empire.figures.figure(k).rig.clone()) }
+    for k in 0..empire.lore.UNIT_KINDS { rigs.push(empire.figures.figure(k).rig.clone()) }
     empire.table.Table.new(7, 1, rigs)
 }
 /// A ray straight down on a spot.
@@ -63,4 +63,29 @@ test "frames hold whole rows and valid numbers through a day of play" {
     let lit: u64 = 0
     for i in 0..192 * 192 { if map[i * 4] > 40 { lit += 1 } }
     assert lit > 500
+}
+
+priv fn menders(t: empire.table.Table) -> u64 { let n: u64 = 0; for u in t.w.units { if u.owner == 0 && u.life == .Alive && u.order == .Raise { n += 1 } }; n }
+test "Repair calls the closest thrall, then the next, and the roster says what each is doing" {
+    let t = begin()
+    let near: f32 = 999.0
+    let (seat, closest): (u64, u64) = (0, 0)
+    for j in 0..t.w.houses.len() { if t.w.houses[j].kind == empire.lore.CITADEL { seat = j } }
+    let c = t.w.houses[seat]
+    for i in 0..t.w.units.len() { let u = t.w.units[i]; let d = (u.x - c.x).hypot(u.z - c.z); if u.owner == 0 && u.kind == empire.lore.THRALL && d < near { near = d; closest = i } }
+    t.picked = [empire.sim.Mark.House(empire.sim.ref_house(t.w, seat))]
+    // Nothing to mend: nobody comes.
+    empire.table.press(mut t, 507)
+    assert menders(t) == 0
+    t.w.houses[seat].hp = 2000.0
+    empire.table.press(mut t, 507)
+    assert menders(t) == 1 && t.w.units[closest].order == .Raise
+    empire.table.press(mut t, 507)
+    assert menders(t) == 2
+    let text = std.json.encode(empire.table.roster(mut t))
+    assert text.contains("Repairing: Citadel") && text.contains("Standing guard") && text.contains("Vampire Lord")
+    // The first row is the Lord, alone.
+    let (x, _) = empire.table.call_row(mut t, 0)
+    assert x > 0.0 && t.picked.len() == 1
+    assert empire.table.call_row(mut t, 99).0 < 0.0
 }
