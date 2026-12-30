@@ -1,0 +1,283 @@
+namespace empire.sim_tests
+
+priv fn run(mut w: empire.sim.World, seconds: u64) { for _ in 0..seconds * 20 { empire.sim.tick(mut w); w.events.clear() } }
+priv fn mine(w: empire.sim.World, kind: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..w.units.len() { if w.units[i].life == .Alive && w.units[i].owner == 0 && w.units[i].kind == kind { out.push(i) } }
+    out
+}
+
+test "thralls mine gold and fell timber, and carry both home" {
+    let w = empire.sim.World.new(7, 1)
+    let t = mine(w, empire.lore.THRALL)
+    assert t.len() == 5
+    let gold = w.sides[0].gold
+    let wood = w.sides[0].wood
+    for i in 0..3 { empire.sim.gather(mut w, t[i], 1, w.lands[12].mine) }
+    let .Some(tree) = empire.sim.tree_near(w, w.lands[12].x, w.lands[12].z, 40.0) else { assert false; return }
+    empire.sim.gather(mut w, t[3], 2, tree)
+    empire.sim.gather(mut w, t[4], 2, tree)
+    run(mut w, 60)
+    assert w.sides[0].gold > gold + 60.0
+    assert w.sides[0].wood > wood + 20.0
+}
+
+test "a thrall raises a crypt, which makes room for more" {
+    let w = empire.sim.World.new(7, 1)
+    run(mut w, 1)
+    let room = w.sides[0].room
+    let t = mine(w, empire.lore.THRALL)
+    let l = w.lands[12]
+    let site: Option<u64> = .None
+    for i in 0..60 {
+        let a = i.to_f32() * 0.7
+        let r = 9.0 + i.to_f32() * 0.15
+        if empire.sim.may_place(w, empire.lore.CRYPT, 0, 0, l.x + a.sin() * r, l.z + a.cos() * r) { site = empire.sim.place(mut w, empire.lore.CRYPT, 0, 0, l.x + a.sin() * r, l.z + a.cos() * r); break }
+    }
+    let .Some(h) = site else { assert false; return }
+    assert w.sides[0].wood == 100.0
+    empire.sim.build(mut w, t[0], h)
+    run(mut w, 40)
+    assert w.houses[h].built == 1.0
+    assert w.sides[0].room == room + 10
+}
+
+test "nobody may build in a land they do not hold, or without gold" {
+    let w = empire.sim.World.new(7, 1)
+    let l = w.lands[13]
+    for i in 0..w.seen.len() { w.seen[i] = 255 }
+    for i in 0..40 { let a = i.to_f32(); assert !empire.sim.may_place(w, empire.lore.CRYPT, 0, 0, l.x + a.sin() * 9.0, l.z + a.cos() * 9.0) }
+    w.sides[0].gold = 10.0
+    let h = w.houses[0]
+    let _ = h
+    assert empire.sim.place(mut w, empire.lore.HALL, 0, 0, w.lands[12].x + 12.0, w.lands[12].z) == .None
+}
+
+test "standing by an open altar claims the land" {
+    let w = empire.sim.World.new(7, 1)
+    let team = mine(w, empire.lore.GHOUL)
+    let l = w.lands[13]
+    for i in team { w.units[i].x = l.x + 3.0; w.units[i].z = l.z + 3.0; empire.sim.halt(mut w, i, .Idle) }
+    assert w.lands[13].owner == empire.lore.NOBODY
+    run(mut w, 14)
+    assert w.lands[13].owner == 0
+}
+
+test "an army marches across the map through the passes" {
+    let w = empire.sim.World.new(7, 1)
+    // Alone in the world, so that nothing stops them.
+    for i in 0..w.units.len() { if w.units[i].owner != 0 { w.units[i].life = .Free } }
+    for i in 0..w.houses.len() { if w.houses[i].owner != 0 && w.houses[i].owner < 7 { w.houses[i].owner = 7 } }
+    let team = mine(w, empire.lore.GHOUL)
+    let goal = w.lands[10]
+    empire.sim.march(mut w, team, goal.x + 4.0, goal.z + 4.0, .Go)
+    run(mut w, 60)
+    for i in team { assert (w.units[i].x - goal.x).hypot(w.units[i].z - goal.z) < 10.0 }
+}
+
+test "the Lord's arts cost blood, wait, and raise the dead" {
+    let w = empire.sim.World.new(7, 1)
+    w.sides[0].blood = 100.0
+    let .Some(lord) = empire.sim.unit_of(w, w.sides[0].lord) else { assert false; return }
+    let (x, z) = (w.units[lord].x, w.units[lord].z)
+    assert empire.sim.art(mut w, empire.lore.RAISE, x, z) == 5
+    let foe = empire.sim.spawn(mut w, 8, 1, x + 2.0, z)
+    empire.sim.wound(mut w, foe, 999.0, 0, .None)
+    assert w.sides[0].kills == 1
+    run(mut w, 2)
+    let ghouls = mine(w, empire.lore.GHOUL).len()
+    assert empire.sim.art(mut w, empire.lore.RAISE, x, z) == 0
+    assert mine(w, empire.lore.GHOUL).len() == ghouls + 1
+    assert empire.sim.art(mut w, empire.lore.RAISE, x, z) == 2
+    run(mut w, 62)
+    assert mine(w, empire.lore.GHOUL).len() == ghouls
+}
+
+test "a slain Lord returns to the Citadel" {
+    let w = empire.sim.World.new(7, 1)
+    let .Some(lord) = empire.sim.unit_of(w, w.sides[0].lord) else { assert false; return }
+    empire.sim.wound(mut w, lord, 9999.0, 1, .None)
+    assert empire.sim.unit_of(w, w.sides[0].lord) == .None
+    run(mut w, 48)
+    assert empire.sim.unit_of(w, w.sides[0].lord).is_some()
+}
+
+test "a side whose seat falls is finished, and the last Citadel ends the game" {
+    let w = empire.sim.World.new(7, 1)
+    for i in 0..w.houses.len() { if w.houses[i].kind == empire.lore.seat(1) { empire.sim.batter(mut w, i, 99999.0, 0) } }
+    assert w.sides[1].fallen
+    assert w.lands[15].owner == empire.lore.NOBODY
+    assert w.over == 0
+    for i in 0..w.houses.len() { if w.houses[i].kind == empire.lore.CITADEL { empire.sim.batter(mut w, i, 99999.0, 1) } }
+    assert w.over == 2
+}
+
+test "holding all sixteen lands with every rival fallen wins" {
+    let w = empire.sim.World.new(7, 1)
+    for s in 1..4 { for i in 0..w.houses.len() { if w.houses[i].kind == empire.lore.seat(s) && w.houses[i].life == .Alive { empire.sim.batter(mut w, i, 99999.0, 0) } } }
+    for i in 0..w.units.len() { if w.units[i].owner != 0 { w.units[i].life = .Free } }
+    for l in 0..16 { w.lands[l].owner = 0 }
+    run(mut w, 2)
+    assert w.over == 1
+}
+
+test "the same seed plays out the same way" {
+    let a = empire.sim.World.new(3, 1)
+    let b = empire.sim.World.new(3, 1)
+    run(mut a, 90)
+    run(mut b, 90)
+    assert a.units.len() == b.units.len()
+    for i in 0..a.units.len() { assert a.units[i].x == b.units[i].x }
+}
+
+test "the Citadel keeps training once crypts have made room" {
+    let w = empire.sim.World.new(7, 1)
+    let l = w.lands[12]
+    empire.sim.found(mut w, empire.lore.CRYPT, 0, l.x - 13.0, l.z)
+    empire.sim.found(mut w, empire.lore.CRYPT, 0, l.x - 13.0, l.z + 6.0)
+    w.sides[0].gold = 2000.0
+    for _ in 0..6 { assert empire.sim.train(mut w, seat_of(w), empire.lore.THRALL) }
+    run(mut w, 70)
+    assert w.sides[0].pop == 14
+}
+priv fn seat_of(w: empire.sim.World) -> u64 {
+    for i in 0..w.houses.len() { if w.houses[i].kind == empire.lore.CITADEL { return i } }
+    0
+}
+
+test "dwarves and elves fight, humans befriend dwarves and spare elves, and all hate vampires" {
+    for s in 1..7 { assert empire.sim.foes(0, s) && empire.sim.foes(s, 0) }
+    assert empire.sim.foes(2, 3) && empire.sim.foes(3, 2)
+    assert !empire.sim.foes(1, 3) && !empire.sim.foes(1, 2)
+    assert empire.lore.bond(1, 3) == .Friend && empire.lore.bond(1, 2) == .Neutral
+    // Beasts hunt every people but not each other.
+    for b in 4..7 { for s in 0..4 { assert empire.sim.foes(b, s) } }
+    assert !empire.sim.foes(4, 5) && !empire.sim.foes(5, 6)
+}
+
+test "nobody claims land from a people they are at peace with" {
+    let w = empire.sim.World.new(7, 1)
+    for i in 0..w.units.len() { w.units[i].life = .Free }
+    for i in 0..w.houses.len() { if w.houses[i].owner < 7 && w.houses[i].owner > 0 { w.houses[i].owner = 7 } }
+    w.lands[13].owner = 3
+    let l = w.lands[13]
+    let man = empire.sim.spawn(mut w, 8, 1, l.x + 3.0, l.z + 3.0)
+    empire.sim.halt(mut w, man, .Hold)
+    run(mut w, 20)
+    assert w.lands[13].owner == 3
+    w.lands[13].owner = 7
+    run(mut w, 20)
+    assert w.lands[13].owner == 1
+}
+
+/// A finished hall on Nocturne, turned some quarters.
+priv fn hall(mut w: empire.sim.World, turn: u64) -> u64 {
+    w.sides[0].gold = 1000.0
+    w.sides[0].wood = 1000.0
+    let l = w.lands[12]
+    for i in 0..400 {
+        let a = i.to_f32() * 0.4
+        let r = 10.0 + i.to_f32() * 0.05
+        if empire.sim.place(mut w, empire.lore.HALL, turn, 0, l.x + a.sin() * r, l.z + a.cos() * r) is .Some(h) { w.houses[h].built = 1.0; w.houses[h].hp = empire.lore.house(empire.lore.HALL).hp; return h }
+    }
+    assert false
+    0
+}
+priv fn cells(w: empire.sim.World, h: u64) -> u64 { let n: u64 = 0; for s in w.site { if s.to_u64() == h + 1 { n += 1 } }; n }
+
+test "a turned building swaps its sides and sends recruits out of its front" {
+    let w = empire.sim.World.new(7, 1)
+    let h = hall(mut w, 1)
+    let q = w.houses[h]
+    assert q.w == 6 && q.d == 7
+    assert cells(w, h) == 42
+    w.sides[0].room = 40
+    empire.sim.found(mut w, empire.lore.CRYPT, 0, w.lands[12].x - 13.0, w.lands[12].z)
+    let old = mine(w, empire.lore.GHOUL)
+    assert empire.sim.train(mut w, h, empire.lore.GHOUL)
+    run(mut w, 10)
+    let new = mine(w, empire.lore.GHOUL)
+    assert new.len() == old.len() + 1
+    for i in new { if !old.contains(i) { assert w.units[i].x > q.x + 2.5 } }
+}
+
+test "a building moves for a quarter of its price and is finished again by thralls" {
+    let w = empire.sim.World.new(7, 1)
+    let h = hall(mut w, 0)
+    run(mut w, 1)
+    let was = w.houses[h]
+    let gold = w.sides[0].gold
+    assert empire.sim.relocate(mut w, h, 0, w.lands[0].x, w.lands[0].z) == 2
+    w.houses[h].calm = 0.0
+    assert empire.sim.relocate(mut w, h, 1, was.x, was.z) == 4
+    w.houses[h].calm = 60.0
+    let done = false
+    for i in 0..400 {
+        let a = i.to_f32() * 0.4
+        let (x, z) = (w.lands[12].x + a.sin() * (11.0 + i.to_f32() * 0.04), w.lands[12].z + a.cos() * (11.0 + i.to_f32() * 0.04))
+        if (x - was.x).hypot(z - was.z) > 9.0 && empire.sim.may_move(w, h, 1, x, z) { assert empire.sim.relocate(mut w, h, 1, x, z) == 0; done = true; break }
+    }
+    assert done
+    assert w.sides[0].gold == gold - 30.0
+    assert w.houses[h].built == 0.5 && w.houses[h].turn == 1
+    assert cells(w, h) == 42
+    assert w.ground.wall[empire.sim.at(was.x, was.z)] == 0
+    empire.sim.build(mut w, mine(w, empire.lore.THRALL)[0], h)
+    run(mut w, 40)
+    assert w.houses[h].built == 1.0
+    let c = seat_of(w)
+    assert empire.sim.relocate(mut w, c, 1, w.houses[c].x, w.houses[c].z) == 1
+}
+
+test "mending is quick in peace, takes longer for greater buildings, and is slow under attack" {
+    let w = empire.sim.World.new(7, 1)
+    let h = hall(mut w, 0)
+    let most = w.houses[h].hp
+    w.houses[h].hp = most * 0.1
+    let t = mine(w, empire.lore.THRALL)[0]
+    w.units[t].x = w.houses[h].x
+    w.units[t].z = w.houses[h].z + 3.8
+    empire.sim.build(mut w, t, h)
+    run(mut w, 20)
+    assert w.houses[h].hp == most
+    w.houses[h].hp = most * 0.1
+    empire.sim.build(mut w, t, h)
+    for _ in 0..100 { w.houses[h].calm = 0.0; empire.sim.tick(mut w) }
+    assert w.houses[h].hp < most * 0.1 + 80.0
+    assert empire.lore.mend_time(empire.lore.CRYPT) < empire.lore.mend_time(empire.lore.HALL)
+    assert empire.lore.mend_time(empire.lore.HALL) < empire.lore.mend_time(empire.lore.CITADEL)
+}
+
+/// An empty field near an altar: idle ghouls, revenants beside them, and one enemy who stays put.
+priv fn skirmish(mut w: empire.sim.World, far: f32, order: empire.sim.Order) -> (u64, u64) {
+    for i in 0..w.units.len() { w.units[i].life = .Free }
+    let l = w.lands[13]
+    let man = empire.sim.spawn(mut w, 18, 3, l.x + 4.0, l.z + 5.0)
+    empire.sim.halt(mut w, man, .Hold)
+    w.units[man].hp = 100000.0
+    let ghoul = empire.sim.spawn(mut w, empire.lore.GHOUL, 0, l.x + 4.0 - far, l.z + 5.0)
+    empire.sim.halt(mut w, ghoul, order)
+    (man, ghoul)
+}
+priv fn apart(w: empire.sim.World, a: u64, b: u64) -> f32 { (w.units[a].x - w.units[b].x).hypot(w.units[a].z - w.units[b].z) }
+
+test "an idle melee fighter goes for an enemy as far off as archers would shoot" {
+    let w = empire.sim.World.new(7, 1)
+    let (man, ghoul) = skirmish(mut w, 11.5, .Idle)
+    assert apart(w, man, ghoul) > 10.5
+    run(mut w, 6)
+    assert apart(w, man, ghoul) < 3.0
+}
+
+test "idle fighters join a comrade's fight beyond their own sight, but Hold still holds" {
+    for order in [empire.sim.Order.Idle, empire.sim.Order.Hold] {
+        let w = empire.sim.World.new(7, 1)
+        let (man, ghoul) = skirmish(mut w, 15.0, order)
+        let bow = empire.sim.spawn(mut w, empire.lore.REVENANT, 0, w.units[man].x - 9.0, w.units[man].z)
+        empire.sim.halt(mut w, bow, .Hold)
+        let gap = apart(w, man, ghoul)
+        assert gap > 13.5
+        run(mut w, 8)
+        if order == .Hold { assert apart(w, man, ghoul) > gap - 0.8 } else { assert apart(w, man, ghoul) < 3.0 }
+    }
+}

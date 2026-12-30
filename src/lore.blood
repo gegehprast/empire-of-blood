@@ -1,0 +1,272 @@
+namespace empire.lore
+
+// Who lives in this world, and every number that can be tuned.
+
+pub const VAMPIRE: u64 = 0
+pub const HUMAN: u64 = 1
+pub const ELF: u64 = 2
+pub const DWARF: u64 = 3
+pub const WOLF: u64 = 4
+pub const TROLL: u64 = 5
+pub const DRAGON: u64 = 6
+/// Owner of what belongs to nobody.
+pub const NOBODY: u64 = 7
+pub const SIDES: u64 = 8
+
+pub fn side_name(s: u64) -> str {
+    match s { 0 => "Vampires", 1 => "Humans", 2 => "Elves", 3 => "Dwarves", 4 => "Werewolves", 5 => "Trolls", 6 => "The Dragon", _ => "Unclaimed" }
+}
+/// A side's dye, in linear light.
+pub fn side_colour(s: u64) -> empire.geo.V3 {
+    match s {
+        0 => empire.geo.v(0.22, 0.008, 0.012)
+        1 => empire.geo.v(0.03, 0.07, 0.24)
+        2 => empire.geo.v(0.10, 0.17, 0.05)
+        3 => empire.geo.v(0.26, 0.09, 0.015)
+        4 => empire.geo.v(0.11, 0.09, 0.08)
+        5 => empire.geo.v(0.10, 0.12, 0.07)
+        6 => empire.geo.v(0.20, 0.07, 0.02)
+        _ => empire.geo.v(0.13, 0.12, 0.11)
+    }
+}
+
+// Creatures. The number is also the model.
+pub const THRALL: u64 = 0
+pub const GHOUL: u64 = 1
+pub const REVENANT: u64 = 2
+pub const BLOOD_KNIGHT: u64 = 3
+pub const SORCERESS: u64 = 4
+pub const GARGOYLE: u64 = 5
+pub const LORD: u64 = 6
+pub const WEREWOLF: u64 = 19
+pub const TROLL_BRUTE: u64 = 20
+pub const WYRM: u64 = 21
+pub const UNIT_KINDS: u64 = 22
+
+/// What leaves the hand of a ranged attacker.
+@derive(Copy, Eq)
+pub enum Missile { None, Arrow, Bolt, Hex, Fire }
+
+@derive(Copy)
+pub struct Unit {
+    pub side: u64
+    pub hp: f32
+    pub armour: f32 = 0.0
+    pub hit: f32
+    /// Seconds between blows.
+    pub pace: f32 = 1.2
+    /// Reach beyond its own body; missiles fly further.
+    pub reach: f32 = 0.7
+    pub missile: Missile = .None
+    pub splash: f32 = 0.0
+    /// Damage multiplier against buildings.
+    pub siege: f32 = 0.5
+    /// Share of damage dealt that heals the striker.
+    pub leech: f32 = 0.0
+    pub speed: f32 = 3.7
+    pub sight: f32 = 12.0
+    pub size: f32 = 0.45
+    pub flies: bool = false
+    pub gold: u64 = 0
+    pub wood: u64 = 0
+    pub blood: u64 = 0
+    pub train: f32 = 10.0
+    pub pop: u64 = 1
+    pub works: bool = false
+    pub mend: f32 = 0.0
+}
+
+pub fn unit(k: u64) -> Unit {
+    match k {
+        THRALL => Unit { side: 0, hp: 50.0, hit: 4.0, speed: 3.7, gold: 50, train: 9.0, works: true, sight: 9.0 }
+        GHOUL => Unit { side: 0, hp: 110.0, armour: 1.0, hit: 10.0, pace: 0.95, speed: 4.4, gold: 60, train: 9.0 }
+        REVENANT => Unit { side: 0, hp: 75.0, hit: 13.0, pace: 1.5, reach: 9.5, missile: .Bolt, siege: 0.35, speed: 3.7, gold: 65, wood: 35, train: 12.0, sight: 13.0 }
+        BLOOD_KNIGHT => Unit { side: 0, hp: 270.0, armour: 4.0, hit: 27.0, pace: 1.45, leech: 0.3, siege: 0.7, size: 0.5, gold: 130, blood: 40, train: 18.0, pop: 2 }
+        SORCERESS => Unit { side: 0, hp: 100.0, hit: 26.0, pace: 2.0, reach: 8.5, missile: .Hex, splash: 1.9, siege: 0.8, gold: 110, blood: 60, train: 18.0, pop: 2, sight: 13.0 }
+        GARGOYLE => Unit { side: 0, hp: 180.0, armour: 3.0, hit: 17.0, pace: 1.2, siege: 0.9, speed: 5.8, flies: true, size: 0.55, gold: 110, blood: 45, train: 16.0, pop: 2, sight: 15.0 }
+        LORD => Unit { side: 0, hp: 700.0, armour: 5.0, hit: 42.0, pace: 1.15, leech: 0.4, siege: 0.8, speed: 4.7, size: 0.5, train: 45.0, pop: 0, sight: 14.0, mend: 1.0 }
+        7 => Unit { side: 1, hp: 50.0, hit: 4.0, gold: 50, train: 9.0, works: true, sight: 9.0 }
+        8 => Unit { side: 1, hp: 145.0, armour: 3.0, hit: 12.0, gold: 75, train: 11.0 }
+        9 => Unit { side: 1, hp: 70.0, hit: 11.0, pace: 1.5, reach: 9.5, missile: .Arrow, siege: 0.3, gold: 60, wood: 40, train: 12.0, sight: 13.0 }
+        10 => Unit { side: 1, hp: 310.0, armour: 5.0, hit: 27.0, pace: 1.4, siege: 0.7, speed: 5.9, size: 0.75, gold: 150, blood: 40, train: 20.0, pop: 3 }
+        11 => Unit { side: 2, hp: 50.0, hit: 4.0, speed: 3.9, gold: 50, train: 9.0, works: true, sight: 9.0 }
+        12 => Unit { side: 2, hp: 125.0, armour: 1.0, hit: 15.0, pace: 0.85, speed: 4.8, gold: 80, train: 11.0 }
+        13 => Unit { side: 2, hp: 75.0, hit: 14.0, pace: 1.5, reach: 11.0, missile: .Arrow, siege: 0.3, speed: 4.2, gold: 70, wood: 40, train: 13.0, sight: 14.0 }
+        14 => Unit { side: 2, hp: 500.0, armour: 4.0, hit: 38.0, pace: 2.2, siege: 2.0, splash: 1.0, speed: 2.9, size: 0.85, gold: 140, wood: 100, blood: 40, train: 24.0, pop: 3 }
+        15 => Unit { side: 3, hp: 65.0, hit: 5.0, speed: 3.3, gold: 50, train: 9.0, works: true, sight: 9.0 }
+        16 => Unit { side: 3, hp: 180.0, armour: 4.0, hit: 15.0, pace: 1.3, speed: 3.3, gold: 90, train: 12.0 }
+        17 => Unit { side: 3, hp: 100.0, armour: 1.0, hit: 17.0, pace: 1.9, reach: 10.0, missile: .Bolt, siege: 0.4, speed: 3.2, gold: 80, wood: 40, train: 13.0, sight: 13.0 }
+        18 => Unit { side: 3, hp: 500.0, armour: 7.0, hit: 46.0, pace: 2.3, siege: 2.4, splash: 0.8, speed: 2.8, size: 0.8, gold: 170, wood: 40, blood: 50, train: 26.0, pop: 3 }
+        WEREWOLF => Unit { side: 4, hp: 340.0, armour: 2.0, hit: 29.0, pace: 0.9, siege: 0.6, speed: 6.3, size: 0.65, sight: 15.0, mend: 3.0, pop: 3 }
+        TROLL_BRUTE => Unit { side: 5, hp: 1150.0, armour: 5.0, hit: 74.0, pace: 2.3, reach: 1.4, splash: 1.7, siege: 1.6, speed: 3.2, size: 1.15, sight: 13.0, mend: 5.0, pop: 6 }
+        _ => Unit { side: 6, hp: 4600.0, armour: 8.0, hit: 88.0, pace: 2.3, reach: 8.0, missile: .Fire, splash: 3.2, siege: 1.6, speed: 7.2, flies: true, size: 1.7, sight: 18.0, mend: 6.0, pop: 30 }
+    }
+}
+
+pub fn unit_name(k: u64) -> str {
+    match k {
+        0 => "Thrall", 1 => "Ghoul", 2 => "Revenant", 3 => "Blood Knight", 4 => "Sorceress", 5 => "Gargoyle", 6 => "Vampire Lord"
+        7 => "Peasant", 8 => "Footman", 9 => "Archer", 10 => "Knight"
+        11 => "Gatherer", 12 => "Bladedancer", 13 => "Ranger", 14 => "Treant"
+        15 => "Miner", 16 => "Axeman", 17 => "Arbalester", 18 => "Stone Golem"
+        19 => "Werewolf", 20 => "Troll", _ => "Dragon"
+    }
+}
+pub fn unit_blurb(k: u64) -> str {
+    match k {
+        0 => "Mines gold, fells trees and raises buildings."
+        1 => "Cheap, fast and always hungry."
+        2 => "A crossbowman who no longer needs to breathe. Fragile up close."
+        3 => "Heavy armour. Heals by the wounds it deals."
+        4 => "Hurls curses that hurt everyone near where they land. Best against crowds; frail up close."
+        5 => "Flies over cliffs, walls and water."
+        6 => "Your general. If slain, he rises again at the Citadel."
+        19 => "Terribly fast, and worse at night."
+        20 => "Sweeps whole lines aside. Its wounds close by themselves."
+        21 => "Older than any throne. Bring everything you have."
+        _ => ""
+    }
+}
+
+// Buildings. The number plus 22 is the model.
+pub const CITADEL: u64 = 0
+pub const CRYPT: u64 = 1
+pub const HALL: u64 = 2
+pub const SPIRE: u64 = 3
+pub const SANCTUM: u64 = 4
+pub const ALTAR: u64 = 17
+pub const MINE: u64 = 18
+pub const TROLL_DEN: u64 = 19
+pub const WOLF_DEN: u64 = 20
+pub const NEST: u64 = 21
+
+@derive(Copy, Eq)
+pub enum Use { Seat, Home, Barracks, Tower, Sanctum, Altar, Mine, Lair }
+
+@derive(Copy)
+pub struct House {
+    pub side: u64
+    pub role: Use
+    pub hp: f32
+    /// Cells across and deep.
+    pub w: u64
+    pub d: u64
+    pub tall: f32
+    pub gold: u64 = 0
+    pub wood: u64 = 0
+    pub blood: u64 = 0
+    pub time: f32 = 20.0
+    pub room: u64 = 0
+    pub armour: f32 = 4.0
+    pub hit: f32 = 0.0
+    pub reach: f32 = 0.0
+    pub pace: f32 = 1.4
+    pub missile: Missile = .None
+    pub sight: f32 = 13.0
+}
+
+pub fn house(k: u64) -> House {
+    match k {
+        CITADEL => House { side: 0, role: .Seat, hp: 3600.0, w: 10, d: 10, tall: 15.0, room: 12, armour: 6.0, hit: 20.0, reach: 12.0, missile: .Hex, sight: 18.0 }
+        CRYPT => House { side: 0, role: .Home, hp: 520.0, w: 4, d: 4, tall: 4.0, gold: 40, wood: 60, time: 14.0, room: 10 }
+        HALL => House { side: 0, role: .Barracks, hp: 1200.0, w: 7, d: 6, tall: 8.5, gold: 120, wood: 100, time: 24.0 }
+        SPIRE => House { side: 0, role: .Tower, hp: 850.0, w: 3, d: 3, tall: 7.5, gold: 100, wood: 80, time: 20.0, hit: 24.0, reach: 12.0, missile: .Hex, sight: 16.0 }
+        SANCTUM => House { side: 0, role: .Sanctum, hp: 1000.0, w: 7, d: 7, tall: 10.0, gold: 150, wood: 120, blood: 40, time: 28.0 }
+        5 => House { side: 1, role: .Seat, hp: 3600.0, w: 10, d: 10, tall: 10.5, room: 12, armour: 6.0, hit: 18.0, reach: 12.0, missile: .Arrow, sight: 18.0 }
+        6 => House { side: 1, role: .Home, hp: 480.0, w: 4, d: 4, tall: 3.8, gold: 40, wood: 60, time: 14.0, room: 10 }
+        7 => House { side: 1, role: .Barracks, hp: 1100.0, w: 7, d: 5, tall: 6.5, gold: 120, wood: 100, time: 24.0 }
+        8 => House { side: 1, role: .Tower, hp: 850.0, w: 3, d: 3, tall: 8.2, gold: 100, wood: 80, time: 20.0, hit: 19.0, reach: 12.0, missile: .Arrow, sight: 16.0 }
+        9 => House { side: 2, role: .Seat, hp: 3300.0, w: 9, d: 9, tall: 12.0, room: 12, armour: 5.0, hit: 20.0, reach: 13.0, missile: .Arrow, sight: 18.0 }
+        10 => House { side: 2, role: .Home, hp: 440.0, w: 4, d: 4, tall: 3.8, gold: 40, wood: 60, time: 14.0, room: 10 }
+        11 => House { side: 2, role: .Barracks, hp: 1000.0, w: 7, d: 6, tall: 6.0, gold: 120, wood: 100, time: 24.0 }
+        12 => House { side: 2, role: .Tower, hp: 750.0, w: 3, d: 3, tall: 8.8, gold: 100, wood: 80, time: 20.0, hit: 23.0, reach: 13.0, missile: .Hex, sight: 17.0 }
+        13 => House { side: 3, role: .Seat, hp: 4200.0, w: 9, d: 9, tall: 8.5, room: 12, armour: 8.0, hit: 22.0, reach: 12.0, missile: .Bolt, sight: 18.0 }
+        14 => House { side: 3, role: .Home, hp: 620.0, w: 4, d: 4, tall: 3.2, gold: 40, wood: 60, time: 14.0, room: 10 }
+        15 => House { side: 3, role: .Barracks, hp: 1400.0, w: 7, d: 6, tall: 5.8, gold: 120, wood: 100, time: 24.0 }
+        16 => House { side: 3, role: .Tower, hp: 1100.0, w: 3, d: 3, tall: 5.5, gold: 100, wood: 80, time: 20.0, hit: 26.0, reach: 12.5, pace: 1.7, missile: .Bolt, sight: 16.0 }
+        ALTAR => House { side: 7, role: .Altar, hp: 9999.0, w: 4, d: 4, tall: 4.5, sight: 12.0 }
+        MINE => House { side: 7, role: .Mine, hp: 9999.0, w: 4, d: 4, tall: 3.0, sight: 4.0 }
+        TROLL_DEN => House { side: 5, role: .Lair, hp: 1800.0, w: 7, d: 7, tall: 5.0 }
+        WOLF_DEN => House { side: 4, role: .Lair, hp: 1300.0, w: 7, d: 7, tall: 4.0 }
+        _ => House { side: 6, role: .Lair, hp: 2400.0, w: 10, d: 10, tall: 6.5 }
+    }
+}
+
+pub fn house_name(k: u64) -> str {
+    match k {
+        0 => "Citadel", 1 => "Crypt", 2 => "Hall of Blood", 3 => "Blood Spire", 4 => "Sanctum"
+        5 => "Keep", 6 => "Cottage", 7 => "Garrison", 8 => "Watchtower"
+        9 => "Elder Tree", 10 => "Bower", 11 => "Lodge", 12 => "Moon Tower"
+        13 => "Mountain Hall", 14 => "Burrow", 15 => "Forge", 16 => "Bastion"
+        17 => "Altar", 18 => "Gold Mine", 19 => "Troll Den", 20 => "Wolf Stones", _ => "Dragon's Hoard"
+    }
+}
+pub fn house_blurb(k: u64) -> str {
+    match k {
+        0 => "The heart of your empire. If it falls, all is lost."
+        1 => "Room for 10 more followers."
+        2 => "Raises ghouls, revenants and blood knights."
+        3 => "Strikes at intruders with a cursed stone."
+        4 => "Calls sorceresses and gargoyles, and deepens your power."
+        17 => "Whoever holds the altar holds the land. Stand near it to claim it."
+        18 => "Send thralls to dig. Six can work here at once."
+        19 | 20 | 21 => "The land cannot be claimed while its lair stands."
+        _ => ""
+    }
+}
+
+// Powers bought at the Sanctum, each up to three times.
+pub const BLADES: u64 = 0
+pub const PLATE: u64 = 1
+pub const HARVEST: u64 = 2
+pub fn power_name(k: u64) -> str { match k { 0 => "Sanguine Blades", 1 => "Grave Plate", _ => "Red Harvest" } }
+pub fn power_blurb(k: u64) -> str { match k { 0 => "All your fighters strike 15% harder.", 1 => "All your fighters gain 2 armour.", _ => "Each kill yields 40% more blood." } }
+pub fn power_gold(level: u64) -> u64 { 120 + level * 90 }
+pub fn power_blood(level: u64) -> u64 { 60 + level * 60 }
+
+// The Lord's own arts.
+pub const STORM: u64 = 0
+pub const RAISE: u64 = 1
+pub const BATS: u64 = 2
+pub fn art_name(k: u64) -> str { match k { 0 => "Blood Storm", 1 => "Raise the Dead", _ => "Bat Form" } }
+pub fn art_blurb(k: u64) -> str { match k { 0 => "Blood rains on a chosen place for 5 seconds.", 1 => "Fresh corpses nearby rise as ghouls for 60 seconds.", _ => "Become a swarm and appear somewhere else." } }
+pub fn art_cost(k: u64) -> u64 { match k { 0 => 40, 1 => 30, _ => 15 } }
+pub fn art_wait(k: u64) -> f32 { match k { 0 => 35.0, 1 => 40.0, _ => 18.0 } }
+pub fn art_reach(k: u64) -> f32 { match k { 0 => 13.0, 1 => 9.0, _ => 17.0 } }
+
+/// Seconds in a full day, of which the last 45% is night.
+pub const DAY: f32 = 270.0
+pub const DUSK: f32 = 0.55
+pub const MAX_POP: u64 = 120
+
+/// How one people stands toward another.
+@derive(Copy, Eq)
+pub enum Bond { Foe, Neutral, Friend }
+
+/// All hate the vampires. Dwarves and elves are old rivals; humans are the
+/// dwarves' friends and leave the elves be. Beasts care for nobody but beasts.
+pub fn bond(a: u64, b: u64) -> Bond {
+    if a == b { return .Friend }
+    if a == 7 || b == 7 || (a >= 4 && b >= 4) { return .Neutral }
+    match (std.num.min(a, b), std.num.max(a, b)) { (1, 3) => .Friend, (1, 2) => .Neutral, _ => .Foe }
+}
+
+/// Moving a house costs a quarter of its price, and it is half built again after.
+pub fn move_gold(k: u64) -> u64 { house(k).gold / 4 }
+pub fn move_wood(k: u64) -> u64 { house(k).wood / 4 }
+/// Seconds one thrall needs to mend a house from ruin, when nobody is hitting it.
+pub fn mend_time(k: u64) -> f32 { let h = house(k); if h.role == .Seat { 60.0 } else { h.time * 0.8 } }
+
+/// The worker, fighter, shooter and champion of a great side.
+pub fn roster(side: u64) -> (u64, u64, u64, u64) { match side { 0 => (0, 1, 2, 3), 1 => (7, 8, 9, 10), 2 => (11, 12, 13, 14), _ => (15, 16, 17, 18) } }
+/// Its seat; home, barracks and tower follow in order.
+pub fn seat(side: u64) -> u64 { match side { 0 => 0, 1 => 5, 2 => 9, _ => 13 } }
+
+pub fn land_name(i: u64) -> str {
+    match i {
+        0 => "Khaz Undrim", 1 => "Frostmere", 2 => "Trollfell", 3 => "Silvarien"
+        4 => "Greyspine", 5 => "Howling Stones", 6 => "Wyrmgrave", 7 => "Starfall Glade"
+        8 => "Ashen March", 9 => "Bonebridge", 10 => "Kingsfield", 11 => "Moonfang"
+        12 => "Nocturne", 13 => "Widow's Vale", 14 => "Crow Heath", _ => "Aldermark"
+    }
+}

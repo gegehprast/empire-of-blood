@@ -1,0 +1,546 @@
+namespace empire.scene
+
+// Lays out each frame for the page to draw: bodies and their poses, marks on
+// the ground, sparks and smoke, lamps, and the small map.
+
+pub const MODELS: u64 = 56
+priv const FLAT: u64 = 44
+pub const ARROW: u64 = 54
+pub const BOLT: u64 = 55
+
+/// A speck of smoke (0), glow (1), drop (2), flame (3) or streak (4).
+@derive(Copy)
+pub struct Speck {
+    pub x: f32, pub y: f32, pub z: f32, pub vx: f32 = 0.0, pub vy: f32 = 0.0, pub vz: f32 = 0.0
+    pub size: f32 = 0.2, pub grow: f32 = 0.0, pub r: f32 = 1.0, pub g: f32 = 1.0, pub b: f32 = 1.0, pub a: f32 = 1.0
+    pub kind: f32 = 1.0, pub turn: f32 = 0.0, pub spin: f32 = 0.0, pub long: f32 = 1.0
+    pub age: f32 = 0.0, pub life: f32 = 1.0, pub fall: f32 = 0.0, pub drag: f32 = 0.0, pub seed: f32 = 0.0
+}
+@derive(Copy)
+pub struct Stain { pub x: f32, pub z: f32, pub size: f32, pub turn: f32, pub r: f32, pub g: f32, pub b: f32, pub a: f32, pub kind: f32, pub seed: f32, pub age: f32, pub life: f32 }
+@derive(Copy)
+pub struct Lamp { pub x: f32, pub y: f32, pub z: f32, pub reach: f32, pub r: f32, pub g: f32, pub b: f32, pub left: f32, pub span: f32 }
+
+pub struct Scene {
+    pub rigs: Vec<empire.figures.Rig>
+    pub rng: std.rand.Rng
+    pub time: f32
+    /// How warlike the last moments were, for the music.
+    pub war: f32
+    pub specks: Vec<Speck>
+    pub stains: Vec<Stain>
+    pub lamps: Vec<Lamp>
+    pub cues: Vec<f32>
+    pub fog: Vec<f32>
+    pub base: Vec<u8>
+    pub buckets: Vec<Vec<f32>>
+    // What the page reads.
+    pub inst: Vec<f32>
+    pub lists: Vec<f32>
+    pub poses: Vec<f32>
+    pub marks: Vec<f32>
+    pub sparks: Vec<f32>
+    pub bars: Vec<f32>
+    pub lamp_at: Vec<f32>
+    pub lamp_col: Vec<f32>
+    pub owners: Vec<f32>
+    pub spread: Vec<f32>
+}
+
+pub fn Scene.new(w: empire.sim.World, rigs: Vec<empire.figures.Rig>) -> Scene {
+    let s = Scene { rigs: rigs.clone(), rng: std.rand.seeded(5), time: 0.0, war: 0.0, specks: [], stains: [], lamps: [], cues: [], fog: Vec.filled<f32>(96 * 96 * 2, 0.0), base: [], buckets: [], inst: [], lists: [], poses: [], marks: [], sparks: [], bars: [], lamp_at: [], lamp_col: [], owners: [], spread: [] }
+    for _ in 0..MODELS { s.buckets.push([]) }
+    for i in 0..96 * 96 { s.fog[i * 2] = w.seen[i].to_f32() / 255.0; s.fog[i * 2 + 1] = w.sight[i].to_f32() / 255.0 }
+    s
+}
+
+/// A sound at a place, or beside the ear when x is below 0.
+pub fn Scene.cue(mut s: Scene, id: u64, x: f32, z: f32, loud: f32) { if s.cues.len() < 160 { s.cues.push(id.to_f32()); s.cues.push(x); s.cues.push(z); s.cues.push(loud) } }
+pub fn Scene.ping(mut s: Scene, x: f32, z: f32, tone: u64) {
+    let c = if tone == 1 { empire.geo.v(1.0, 0.10, 0.05) } else { empire.geo.v(0.95, 0.80, 0.45) }
+    s.stains.push(Stain { x: x, z: z, size: 1.5, turn: 0.0, r: c.x, g: c.y, b: c.z, a: 1.0, kind: 2.0, seed: 0.0, age: 0.0, life: 0.55 })
+}
+priv fn Scene.puff(mut s: Scene, p: Speck) { if s.specks.len() < 2600 { s.specks.push(p) } }
+priv fn Scene.flash(mut s: Scene, x: f32, y: f32, z: f32, reach: f32, r: f32, g: f32, b: f32, span: f32) { if s.lamps.len() < 40 { s.lamps.push(Lamp { x: x, y: y, z: z, reach: reach, r: r, g: g, b: b, left: span, span: span }) } }
+
+/// Height and half-width of a creature, for pointing at it.
+pub fn girth(kind: u64) -> (f32, f32) {
+    match kind { 10 => (2.7, 0.9), 14 => (4.0, 0.9), 18 => (2.7, 0.85), 19 => (2.3, 0.7), 20 => (3.5, 1.2), 21 => (5.0, 3.0), 15 | 16 | 17 => (1.6, 0.5), _ => (2.0, 0.5) }
+}
+/// How high above the ground a creature flies.
+pub fn lift(u: empire.sim.Unit) -> f32 {
+    if !empire.lore.unit(u.kind).flies { return 0.0 }
+    let up: f32 = if u.kind == empire.lore.WYRM { 2.6 } else { 1.9 }
+    if u.life == .Fallen { up * std.f32.max(0.0, 1.0 - u.age * 1.4) } else { up }
+}
+
+// ---------- what events look and sound like ----------
+
+pub fn show(mut s: Scene, w: empire.sim.World, e: empire.sim.Event) {
+    let (x, z) = (e.x, e.z)
+    let seen = empire.sim.visible(w, x, z)
+    let y = empire.land.height(w.ground.heights, x, z)
+    match e.what {
+        .Clash => { if seen { s.cue(empire.sound.STEEL + s.rng.below(3), x, z, 0.55); s.war += 0.05; sparkle(mut s, x, y + 1.2, z, 4) } }
+        .Claw => { if seen { s.cue(empire.sound.CLAW, x, z, 0.6); s.war += 0.05; gore(mut s, x, y + 1.1, z, 5) } }
+        .Smash => { if seen { s.cue(empire.sound.SMASH, x, z, 0.75); s.war += 0.06; dust(mut s, x, y + 0.2, z, 5, 0.5) } }
+        .Loose => { if seen { s.cue(empire.sound.LOOSE, x, z, 0.45); s.war += 0.03 } }
+        .Thud => { if seen { s.cue(empire.sound.THUD, x, z, 0.4) } }
+        .Bleed => { if seen { gore(mut s, x, y + 1.0, z, 3) } }
+        .HexCast => { if seen { s.cue(empire.sound.HEX, x, z, 0.5); s.war += 0.04; s.flash(x, y + 2.4, z, 7.0, 2.6, 0.15, 0.2, 0.5) } }
+        .HexHit => {
+            if !seen { return }
+            s.cue(empire.sound.HEXHIT, x, z, 0.55)
+            s.flash(x, y + 1.0, z, 8.0, 4.0, 0.2, 0.25, 0.4)
+            for _ in 0..12 { let a = s.rng.range_f32(0.0, 6.28); let v = s.rng.range_f32(1.0, 4.5); s.puff(Speck { x: x, y: y + 0.8, z: z, vx: a.sin() * v, vy: s.rng.range_f32(0.5, 4.0), vz: a.cos() * v, size: 0.28, grow: 0.0 - 0.3, r: 1.0, g: 0.06, b: 0.10, a: 0.8, kind: 1.0, life: s.rng.range_f32(0.25, 0.6), fall: 5.0, drag: 1.5 }) }
+        }
+        .FireCast => { if seen { s.cue(empire.sound.FLAME, x, z, 1.0); s.war += 0.5 } }
+        .FireHit => {
+            if !seen { return }
+            s.cue(empire.sound.BLAST, x, z, 0.9)
+            s.flash(x, y + 2.0, z, 17.0, 14.0, 5.0, 1.2, 1.2)
+            for _ in 0..46 { let a = s.rng.range_f32(0.0, 6.28); let v = s.rng.range_f32(0.5, 6.0); s.puff(Speck { x: x, y: y + 0.4, z: z, vx: a.sin() * v, vy: s.rng.range_f32(1.0, 5.0), vz: a.cos() * v, size: s.rng.range_f32(0.5, 1.2), grow: 0.6, r: 1.0, g: 0.36, b: 0.07, a: 0.8, kind: 3.0, life: s.rng.range_f32(0.4, 1.3), drag: 2.4, seed: s.rng.unit_f32() }) }
+            dust(mut s, x, y + 1.0, z, 12, 1.5)
+            stain(mut s, x, z, 3.4, 0.015, 0.012, 0.01, 0.8, 5.0, 60.0)
+        }
+        .Death => {
+            if !seen { return }
+            let big = empire.lore.unit(e.a).size
+            s.war += 0.12
+            s.cue(match e.a { 19 => empire.sound.HOWL_LOW, 20 => empire.sound.GROAN, 21 => empire.sound.ROAR, 18 => empire.sound.CRASH, 14 => empire.sound.TIMBER, _ => empire.sound.CRY + s.rng.below(3) }, x, z, 0.65)
+            if e.a == 18 || e.a == 14 { dust(mut s, x, y + 0.8, z, 14, 0.9); return }
+            gore(mut s, x, y + 0.9, z, 12)
+            stain(mut s, x + s.rng.range_f32(-0.3, 0.3), z + s.rng.range_f32(-0.3, 0.3), 0.9 + big * 0.8, 0.10, 0.004, 0.006, 0.92, 1.0, 80.0)
+        }
+        .HouseDone => { if e.b == 0 { s.cue(empire.sound.BELL, x, z, 0.7) }; if seen { dust(mut s, x, y + 0.5, z, 10, 2.5) } }
+        .HouseDown => { if seen { s.cue(empire.sound.CRASH, x, z, 1.0); s.war += 0.4; dust(mut s, x, y + 1.0, z, 60, empire.lore.house(e.a).w.to_f32() * 0.5) } }
+        .Placed => { if e.b == 0 { s.cue(empire.sound.STONE, x, z, 0.8); dust(mut s, x, y + 0.2, z, 14, empire.lore.house(e.a).w.to_f32() * 0.5) } }
+        .Chop => { if seen { s.cue(empire.sound.CHOP, x, z, if e.a == 1 { 0.28 } else { 0.33 }); for _ in 0..2 { let a = s.rng.range_f32(0.0, 6.28); s.puff(Speck { x: x, y: y + 1.0, z: z, vx: a.sin() * 1.6, vy: 2.0, vz: a.cos() * 1.6, size: 0.05, r: 0.30, g: 0.2, b: 0.1, kind: 2.0, life: 0.6, fall: 9.0 }) } } }
+        .Dig => { if seen { s.cue(empire.sound.DIG, x, z, 0.3); sparkle(mut s, x, y + 0.9, z, 2) } }
+        .TreeDown => { if seen { s.cue(empire.sound.TIMBER, x, z, 0.45); dust(mut s, x, y + 0.3, z, 5, 0.6) } }
+        .Claimed => { if e.b == 0 { s.cue(empire.sound.CLAIM, 0.0 - 1.0, 0.0, 0.9); pillar(mut s, x, y, z, 1.0, 0.06, 0.05) } }
+        .LandLost => s.cue(empire.sound.LOSS, 0.0 - 1.0, 0.0, 0.8)
+        .Trained => { if e.b == 0 { s.cue(empire.sound.RISEN, x, z, 0.5) } }
+        .Alarm => s.cue(empire.sound.ALARM, 0.0 - 1.0, 0.0, 0.7)
+        .Howl => s.cue(empire.sound.HOWL, 0.0 - 1.0, 0.0, 0.7)
+        .Roar => s.cue(if e.a == 6 { empire.sound.ROAR } else { empire.sound.GROAN }, 0.0 - 1.0, 0.0, 0.7)
+        .StormCast => { s.cue(empire.sound.STORM, x, z, 1.0); s.flash(x, y + 5.0, z, 16.0, 6.0, 0.2, 0.2, 5.0) }
+        .RaiseCast => {
+            if e.a == 0 { s.cue(empire.sound.RISEN, x, z, 1.0) }
+            s.flash(x, y + 1.0, z, 6.0, 0.5, 2.6, 0.7, 1.2)
+            for _ in 0..16 { let a = s.rng.range_f32(0.0, 6.28); s.puff(Speck { x: x + a.sin() * 0.7, y: y + 0.1, z: z + a.cos() * 0.7, vy: s.rng.range_f32(1.0, 3.2), size: 0.2, r: 0.15, g: 0.9, b: 0.3, a: 0.8, kind: 1.0, life: s.rng.range_f32(0.5, 1.3) }) }
+        }
+        .BatsCast => {
+            if e.a == 0 { s.cue(empire.sound.BATS, x, z, 0.9) }
+            for _ in 0..50 { let a = s.rng.range_f32(0.0, 6.28); let v = s.rng.range_f32(1.0, 7.0); s.puff(Speck { x: x, y: y + s.rng.range_f32(0.3, 2.0), z: z, vx: a.sin() * v, vy: s.rng.range_f32(0.0, 4.0), vz: a.cos() * v, size: s.rng.range_f32(0.12, 0.3), r: 0.02, g: 0.012, b: 0.018, a: 0.95, kind: 2.0, turn: a, spin: 9.0, long: 2.6, life: s.rng.range_f32(0.4, 1.0), drag: 1.8 }) }
+            dust(mut s, x, y + 0.8, z, 6, 0.5)
+        }
+        .SideFallen => { s.cue(empire.sound.TOLL, 0.0 - 1.0, 0.0, 1.0); s.war += 1.0 }
+        .Dusk => s.cue(empire.sound.TOLL, 0.0 - 1.0, 0.0, 0.6)
+        .Dawn => s.cue(empire.sound.BELL, 0.0 - 1.0, 0.0, 0.35)
+        .PowerDone => s.cue(empire.sound.CLAIM, 0.0 - 1.0, 0.0, 0.7)
+        .LordFell => s.cue(empire.sound.LOSS, 0.0 - 1.0, 0.0, 0.9)
+        .LordRose => { s.cue(empire.sound.RISEN, 0.0 - 1.0, 0.0, 0.8); pillar(mut s, x, y, z, 1.0, 0.05, 0.05) }
+        .Won | .Lost => {}
+    }
+}
+priv fn sparkle(mut s: Scene, x: f32, y: f32, z: f32, n: u64) {
+    for _ in 0..n { let a = s.rng.range_f32(0.0, 6.28); let v = s.rng.range_f32(1.0, 3.5); s.puff(Speck { x: x, y: y, z: z, vx: a.sin() * v, vy: s.rng.range_f32(0.0, 3.0), vz: a.cos() * v, size: 0.07, r: 1.0, g: 0.62, b: 0.25, a: 1.0, kind: 1.0, life: s.rng.range_f32(0.1, 0.35), fall: 9.0 }) }
+}
+priv fn gore(mut s: Scene, x: f32, y: f32, z: f32, n: u64) {
+    for _ in 0..n { let a = s.rng.range_f32(0.0, 6.28); let v = s.rng.range_f32(0.4, 2.6); s.puff(Speck { x: x, y: y, z: z, vx: a.sin() * v, vy: s.rng.range_f32(0.5, 3.2), vz: a.cos() * v, size: s.rng.range_f32(0.04, 0.10), r: 0.14, g: 0.004, b: 0.006, a: 0.95, kind: 2.0, life: s.rng.range_f32(0.35, 0.75), fall: 9.8 }) }
+}
+priv fn dust(mut s: Scene, x: f32, y: f32, z: f32, n: u64, wide: f32) {
+    for _ in 0..n { let a = s.rng.range_f32(0.0, 6.28); let d = s.rng.unit_f32().sqrt() * wide; s.puff(Speck { x: x + a.sin() * d, y: y, z: z + a.cos() * d, vx: a.sin() * 0.8, vy: s.rng.range_f32(0.2, 1.3), vz: a.cos() * 0.8, size: s.rng.range_f32(0.35, 0.8), grow: 0.8, r: 0.22, g: 0.18, b: 0.14, a: 0.38, kind: 0.0, turn: a, spin: 0.3, life: s.rng.range_f32(0.8, 2.2), drag: 1.0, seed: s.rng.unit_f32() }) }
+}
+priv fn stain(mut s: Scene, x: f32, z: f32, size: f32, r: f32, g: f32, b: f32, a: f32, kind: f32, life: f32) {
+    if s.stains.len() > 260 { s.stains = s.stains[60..s.stains.len()].to_vec() }
+    s.stains.push(Stain { x: x, z: z, size: size, turn: s.rng.range_f32(0.0, 6.28), r: r, g: g, b: b, a: a, kind: kind, seed: s.rng.unit_f32(), age: 0.0, life: life })
+}
+priv fn pillar(mut s: Scene, x: f32, y: f32, z: f32, r: f32, g: f32, b: f32) {
+    s.flash(x, y + 3.0, z, 15.0, r * 8.0, g * 8.0, b * 8.0, 2.0)
+    for _ in 0..70 { let a = s.rng.range_f32(0.0, 6.28); let d = s.rng.range_f32(0.2, 2.6); s.puff(Speck { x: x + a.sin() * d, y: y, z: z + a.cos() * d, vy: s.rng.range_f32(2.0, 8.0), size: s.rng.range_f32(0.1, 0.3), r: r, g: g, b: b, a: 0.9, kind: 1.0, life: s.rng.range_f32(0.7, 1.9) }) }
+}
+
+// ---------- the frame ----------
+
+@derive(Copy)
+pub struct Window { pub x0: f32, pub z0: f32, pub x1: f32, pub z1: f32 }
+priv fn Window.holds(v: Window, x: f32, z: f32, pad: f32) -> bool { x > v.x0 - pad && x < v.x1 + pad && z > v.z0 - pad && z < v.z1 + pad }
+
+priv fn Scene.add(mut s: Scene, model: u64, row: [f32; 16]) { for q in row { s.buckets[model].push(q) } }
+
+/// `t` is how far between the last two ticks to draw, 0 to 1.
+pub fn frame(mut s: Scene, w: empire.sim.World, picked: [empire.sim.Mark], mode: empire.table.Mode, turn: u64, hx: f32, hz: f32, dt: f32, t: f32, v: Window) {
+    s.time += dt
+    s.war = std.f32.min(s.war * (1.0 - dt * 0.09), 3.0)
+    for i in 0..MODELS { s.buckets[i].clear() }
+    s.poses.clear()
+    s.marks.clear()
+    s.bars.clear()
+    s.lamp_at.clear()
+    s.lamp_col.clear()
+    let night = empire.sim.night(w)
+    veil(mut s, w, dt)
+    s.owners.clear()
+    s.spread.clear()
+    for l in w.lands { let c = empire.lore.side_colour(l.owner); s.owners.push(c.x * 5.0); s.owners.push(c.y * 5.0); s.owners.push(c.z * 5.0); s.owners.push(if l.owner < 7 { 1.0 } else { 0.0 }); s.spread.push(l.spread) }
+    s.owners.push(0.0); s.owners.push(0.0); s.owners.push(0.0); s.owners.push(0.0); s.spread.push(0.0)
+
+    scenery(mut s, w, v)
+    let lights: Vec<Lamp> = []
+    houses(mut s, w, picked, v, dt, night, mut lights)
+    units(mut s, w, picked, v, t)
+    shots(mut s, w, v, dt, mut lights)
+    // The altars show how a claim stands.
+    for l in w.lands {
+        if l.claim > 0.01 && v.holds(l.x, l.z, 8.0) && empire.sim.visible(w, l.x, l.z) { let c = empire.lore.side_colour(l.claimer); mark(mut s, l.x, l.z, 7.5, 0.0, c.x * 5.0, c.y * 5.0, c.z * 5.0, 0.95, 3.0, l.claim, 0.0) }
+    }
+    for q in w.storms { mark(mut s, q.x, q.z, 4.8, 0.0, 1.0, 0.04, 0.03, 0.9, 6.0, 0.0, 0.0); rain(mut s, w, q, dt) }
+    match mode {
+        .Place { kind } => ghost(mut s, w, kind, turn, empire.sim.may_place(w, kind, turn, 0, hx, hz), hx, hz)
+        .Move { house } => { if empire.sim.house_of(w, house) is .Some(i) { ghost(mut s, w, w.houses[i].kind, turn, empire.sim.may_move(w, i, turn, hx, hz), hx, hz) } }
+        .Aim { art } => {
+            if empire.sim.unit_of(w, w.sides[0].lord) is .Some(i) { mark(mut s, w.units[i].x, w.units[i].z, empire.lore.art_reach(art), 0.0, 0.7, 0.12, 0.10, 0.5, 3.0, 1.0, 0.0) }
+            mark(mut s, hx, hz, if art == empire.lore.STORM { 4.6 } else { 1.4 }, 0.0, 1.0, 0.06, 0.04, 0.8, 6.0, 0.0, 0.0)
+        }
+        _ => {}
+    }
+    weather(mut s, w, v, dt, night)
+    age(mut s, v, dt)
+    // The nearest lamps to the middle of the view win.
+    for q in s.lamps { lights.push(Lamp { r: q.r * q.left / q.span, g: q.g * q.left / q.span, b: q.b * q.left / q.span, ..q }) }
+    let (cx, cz) = ((v.x0 + v.x1) * 0.5, (v.z0 + v.z1) * 0.5)
+    let far = [(q.x - cx).hypot(q.z - cz) for q in lights]
+    for _ in 0..std.num.min(lights.len(), 24) {
+        let i: u64 = 0
+        for j in 1..far.len() { if far[j] < far[i] { i = j } }
+        far[i] = 1000000.0
+        let q = lights[i]
+        s.lamp_at.push(q.x); s.lamp_at.push(q.y); s.lamp_at.push(q.z); s.lamp_at.push(q.reach); s.lamp_col.push(q.r); s.lamp_col.push(q.g); s.lamp_col.push(q.b)
+    }
+    s.inst.clear()
+    s.lists.clear()
+    for m in 0..MODELS {
+        if s.buckets[m].is_empty() { continue }
+        s.lists.push(m.to_f32())
+        s.lists.push((s.inst.len() / 16).to_f32())
+        s.lists.push((s.buckets[m].len() / 16).to_f32())
+        for i in 0..s.buckets[m].len() { let q = s.buckets[m][i]; s.inst.push(q) }
+    }
+}
+
+priv fn holds(picked: [empire.sim.Mark], m: empire.sim.Mark) -> bool { for q in picked { if q == m { return true } }; false }
+priv fn mark(mut s: Scene, x: f32, z: f32, size: f32, turn: f32, r: f32, g: f32, b: f32, a: f32, kind: f32, p: f32, q: f32) {
+    // Rings are as thick on a citadel as on a ghoul, so they carry their size.
+    let row: [f32; 12] = [x, z, size, turn, r, g, b, a, kind, p, if kind == 0.0 || kind == 3.0 { size } else { q }, 0.0]
+    for n in row { s.marks.push(n) }
+}
+priv fn bar(mut s: Scene, x: f32, y: f32, z: f32, full: f32, owner: u64, wide: f32) {
+    let c = if owner == 0 { if full > 0.5 { empire.geo.v(0.25, 0.62, 0.20) } else if full > 0.25 { empire.geo.v(0.85, 0.6, 0.12) } else { empire.geo.v(0.85, 0.12, 0.08) } } else { empire.geo.v(0.78, 0.13, 0.09) }
+    let row: [f32; 8] = [x, y, z, full, c.x, c.y, c.z, wide]
+    for n in row { s.bars.push(n) }
+}
+
+priv fn veil(mut s: Scene, w: empire.sim.World, dt: f32) {
+    let k = std.f32.min(dt * 4.5, 1.0)
+    for i in 0..96 * 96 {
+        s.fog[i * 2] += (w.seen[i].to_f32() / 255.0 - s.fog[i * 2]) * k
+        s.fog[i * 2 + 1] += (w.sight[i].to_f32() / 255.0 - s.fog[i * 2 + 1]) * k
+    }
+}
+
+priv fn scenery(mut s: Scene, w: empire.sim.World, v: Window) {
+    for q in w.ground.trees {
+        if (q.wood == 0 && q.fall > 1.6) || !v.holds(q.x, q.z, 4.0) { continue }
+        let y = empire.land.height(w.ground.heights, q.x, q.z)
+        let l = w.ground.land[empire.sim.at(q.x, q.z)].to_u64()
+        let gone = std.f32.min(q.fall / 1.5, 1.0)
+        s.add(FLAT + q.kind, [q.x, y - gone * 1.6, q.z, q.yaw, q.size * 1.12, 0.0 - 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0 - gone, 1.0 + gone * 14.0, w.lands[l].spread, q.yaw, 6.0])
+    }
+    for q in w.ground.props {
+        if !v.holds(q.x, q.z, 3.0) { continue }
+        let y = empire.land.height(w.ground.heights, q.x, q.z)
+        let l = w.ground.land[empire.sim.at(q.x, q.z)].to_u64()
+        let soft: f32 = if q.kind == empire.nature.GRASS { 6.0 } else { 0.0 }
+        s.add(FLAT + q.kind, [q.x, y - 0.04, q.z, q.yaw, q.size, 0.0 - 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, soft, if soft > 0.0 { w.lands[l].spread } else { 0.0 }, q.yaw, 3.0])
+    }
+}
+
+priv fn houses(mut s: Scene, w: empire.sim.World, picked: [empire.sim.Mark], v: Window, dt: f32, night: f32, mut lights: Vec<Lamp>) {
+    for i in 0..w.houses.len() {
+        let h = w.houses[i]
+        if h.life == .Free || !v.holds(h.x, h.z, 9.0) || !empire.sim.explored(w, h.x, h.z) { continue }
+        let k = empire.lore.house(h.kind)
+        let seen = empire.sim.visible(w, h.x, h.z)
+        let y = empire.land.height(w.ground.heights, h.x, h.z)
+        let owner = if h.kind == empire.lore.ALTAR { w.lands[w.ground.land[empire.sim.at(h.x, h.z)].to_u64()].owner } else { h.owner }
+        let c = empire.lore.side_colour(owner)
+        let sink: f32 = if h.life == .Fallen { h.age / 7.0 } else { 0.0 }
+        let shake: f32 = if sink > 0.0 && sink < 0.8 { (s.time * 47.0).sin() * 0.05 } else { 0.0 }
+        let shape: f32 = if h.built < 1.0 { 0.12 + h.built * 0.9 } else { 1.0 }
+        s.add(22 + h.kind, [h.x + shake, y - sink * k.tall * 0.85, h.z, empire.sim.facing(h.turn), 1.0, 0.0 - 1.0, h.flash * 0.07, shape, c.x, c.y, c.z, 1.0 - std.f32.smoothstep(0.55, 1.0, sink) * 0.98, 0.0, 0.0, i.to_f32(), k.tall])
+        if !seen { continue }
+        if h.life == .Fallen { if s.rng.unit_f32() < dt * 14.0 { dust(mut s, h.x, y + 0.8, h.z, 1, k.w.to_f32() * 0.5) }; continue }
+        let m = empire.sim.Mark.House(empire.sim.ref_house(w, i))
+        let chosen = holds(picked, m)
+        if chosen { let q = ring_colour(h.owner); mark(mut s, h.x, h.z, std.num.max(k.w, k.d).to_f32() * 0.68, 0.0, q.x, q.y, q.z, 0.9, 0.0, 0.0, 0.0) }
+        if chosen && h.rally && h.owner == 0 { mark(mut s, h.rx, h.rz, 0.9, s.time, 0.95, 0.75, 0.4, 0.9, 3.0, 1.0, 0.0) }
+        if h.owner != 7 && (chosen || h.hp < k.hp * 0.995) { bar(mut s, h.x, y + k.tall * 0.85 + 0.6, h.z, h.hp / k.hp, h.owner, 34.0) }
+        if h.built < 1.0 { if s.rng.unit_f32() < dt * 5.0 { dust(mut s, h.x, y + k.tall * h.built, h.z, 1, k.w.to_f32() * 0.45) }; continue }
+        // Hearths and windows.
+        let glow = 0.25 + 0.9 * night
+        let q = match h.owner { 0 => empire.geo.v(2.6, 0.22, 0.14), 1 => empire.geo.v(2.2, 1.25, 0.5), 2 => empire.geo.v(1.5, 1.6, 0.7), 3 => empire.geo.v(2.5, 1.0, 0.25), 5 => empire.geo.v(2.4, 0.9, 0.2), 4 => empire.geo.v(1.4, 1.0, 0.4), 6 => empire.geo.v(2.0, 1.2, 0.3), _ => empire.geo.v(0.0, 0.0, 0.0) }
+        if h.owner != 7 {
+            let waver = 0.88 + 0.12 * (s.time * 6.0 + i.to_f32()).sin()
+            let (px, pz) = around(h, 0.0, k.d.to_f32() * 0.5 + 0.9)
+            lights.push(Lamp { x: px, y: y + std.f32.min(k.tall * 0.3, 2.4), z: pz, reach: 5.0 + k.w.to_f32() * 0.8, r: q.x * glow * waver, g: q.y * glow * waver, b: q.z * glow * waver, left: 1.0, span: 1.0 })
+        }
+        // Hearths are laid out for a house facing south, then turned with it.
+        let first = s.specks.len()
+        hearth(mut s, h, k, y, dt)
+        for j in first..s.specks.len() { let (px, pz) = around(h, s.specks[j].x - h.x, s.specks[j].z - h.z); s.specks[j].x = px; s.specks[j].z = pz }
+        let hurt = h.hp / k.hp
+        if h.owner != 7 && hurt < 0.62 {
+            // Fire spreads as the walls give way.
+            let n = (0.7 - hurt) * 60.0 * dt
+            if s.rng.unit_f32() < n {
+                let (fx, fz) = (h.x + s.rng.range_f32(-0.35, 0.35) * h.w.to_f32(), h.z + s.rng.range_f32(-0.35, 0.35) * h.d.to_f32())
+                flame(mut s, fx, y + s.rng.range_f32(0.4, k.tall * 0.55), fz, 0.75)
+                if s.rng.below(2) == 0 { smoke(mut s, fx, y + k.tall * 0.6, fz, 0.7, 0.05) }
+            }
+            lights.push(Lamp { x: h.x, y: y + 2.5, z: h.z, reach: 13.0, r: 4.0 * (1.0 - hurt), g: 1.5 * (1.0 - hurt), b: 0.3, left: 1.0, span: 1.0 })
+        }
+    }
+}
+priv fn ring_colour(owner: u64) -> empire.geo.V3 { if owner == 0 { empire.geo.v(0.85, 0.68, 0.36) } else if owner == 7 { empire.geo.v(0.6, 0.6, 0.6) } else { empire.geo.v(1.0, 0.10, 0.05) } }
+priv fn flame(mut s: Scene, x: f32, y: f32, z: f32, size: f32) { let r = s.rng.unit_f32(); s.puff(Speck { x: x, y: y, z: z, vx: s.rng.range_f32(-0.2, 0.2), vy: s.rng.range_f32(1.0, 2.0), vz: 0.0, size: size * s.rng.range_f32(0.6, 1.1), grow: 0.0 - size * 0.5, r: 1.0, g: 0.34, b: 0.06, a: 0.75, kind: 3.0, life: s.rng.range_f32(0.4, 0.9), seed: r }) }
+priv fn smoke(mut s: Scene, x: f32, y: f32, z: f32, size: f32, tone: f32) { let r = s.rng.unit_f32(); s.puff(Speck { x: x, y: y, z: z, vx: 0.45, vy: s.rng.range_f32(0.7, 1.3), vz: 0.2, size: size * 0.6, grow: size * 0.55, r: tone, g: tone, b: tone, a: 0.32, kind: 0.0, turn: r * 6.0, spin: 0.25, life: s.rng.range_f32(2.0, 3.6), seed: r }) }
+
+/// Where a spot beside a south-facing house lies once the house is turned.
+priv fn around(h: empire.sim.House, dx: f32, dz: f32) -> (f32, f32) { let (s, c) = empire.sim.facing(h.turn).sin_cos(); (h.x + c * dx + s * dz, h.z - s * dx + c * dz) }
+priv fn hearth(mut s: Scene, h: empire.sim.House, k: empire.lore.House, y: f32, dt: f32) {
+    let roll = s.rng.unit_f32() / dt
+    match h.kind {
+        empire.lore.CITADEL => {
+            if roll < 9.0 { let sx: f32 = if roll < 4.5 { 1.02 } else { 0.0 - 1.02 }; flame(mut s, h.x + sx, y + 2.0, h.z + 3.9, 0.3) }
+            if roll > 9.0 && roll < 14.0 { s.puff(Speck { x: h.x + s.rng.range_f32(-4.0, 4.0), y: y + s.rng.range_f32(1.0, 7.0), z: h.z + s.rng.range_f32(-4.0, 4.0), vx: s.rng.range_f32(-0.3, 0.3), vy: s.rng.range_f32(0.4, 1.2), size: 0.08, r: 1.0, g: 0.08, b: 0.04, a: 0.9, kind: 1.0, life: 2.6 }) }
+        }
+        empire.lore.HALL => { if roll < 8.0 { flame(mut s, h.x + (if roll < 4.0 { 0.85 } else { 0.0 - 0.85 }), y + 2.0, h.z + 2.2, 0.28) } }
+        empire.lore.SPIRE => { if roll < 9.0 { let a = s.rng.range_f32(0.0, 6.28); s.puff(Speck { x: h.x + a.sin() * 0.5, y: y + 5.6, z: h.z + a.cos() * 0.5, vx: 0.0 - a.sin() * 0.3, vy: 1.0, vz: 0.0 - a.cos() * 0.3, size: 0.13, r: 1.0, g: 0.05, b: 0.04, a: 0.9, kind: 1.0, life: 1.1 }) } }
+        empire.lore.SANCTUM => { if roll < 6.0 { s.puff(Speck { x: h.x + s.rng.range_f32(-2.0, 2.0), y: y + 3.4, z: h.z + s.rng.range_f32(-2.0, 2.0), vy: 0.9, size: 0.12, r: 0.55, g: 0.08, b: 1.0, a: 0.8, kind: 1.0, life: 2.0 }) } }
+        5 => { if roll < 9.0 { flame(mut s, h.x + (if roll < 4.5 { 0.95 } else { 0.0 - 0.95 }), y + 1.9, h.z + 4.4, 0.3) } }
+        6 => { if roll < 2.0 { smoke(mut s, h.x + 1.15, y + 3.8, h.z - 0.7, 0.5, 0.16) } }
+        8 => { if roll < 7.0 { flame(mut s, h.x, y + 5.7, h.z, 0.4) } }
+        13 => { if roll < 3.0 { smoke(mut s, h.x, y + 8.0, h.z - 0.4, 0.8, 0.09) } }
+        14 => { if roll < 1.6 { smoke(mut s, h.x + 0.8, y + 3.3, h.z - 0.5, 0.5, 0.12) } }
+        15 => { if roll < 5.0 { smoke(mut s, h.x + 2.3, y + 5.9, h.z, 0.9, 0.05) } else if roll < 10.0 { s.puff(Speck { x: h.x + 2.3, y: y + 5.6, z: h.z, vx: s.rng.range_f32(-0.5, 0.8), vy: s.rng.range_f32(1.0, 3.0), size: 0.07, r: 1.0, g: 0.4, b: 0.08, a: 1.0, kind: 1.0, life: 1.3, fall: 1.0 }) } }
+        empire.lore.TROLL_DEN => { if roll < 12.0 { flame(mut s, h.x + 3.0, y + 0.4, h.z + 4.0, 0.6) } else if roll < 14.0 { smoke(mut s, h.x + 3.0, y + 1.4, h.z + 4.0, 0.7, 0.07) } }
+        empire.lore.NEST => { if roll < 3.0 { smoke(mut s, h.x + s.rng.range_f32(-3.0, 3.0), y + 0.6, h.z + s.rng.range_f32(-3.0, 3.0), 0.9, 0.04) } }
+        _ => {}
+    }
+}
+
+priv fn units(mut s: Scene, w: empire.sim.World, picked: [empire.sim.Mark], v: Window, t: f32) {
+    for i in 0..w.units.len() {
+        let u = w.units[i]
+        if u.life == .Free { continue }
+        let (x, z) = (std.f32.lerp(u.px, u.x, t), std.f32.lerp(u.pz, u.z, t))
+        if !v.holds(x, z, 6.0) || (u.owner != 0 && !empire.sim.visible(w, x, z)) || s.poses.len() >= 1024 * 240 { continue }
+        let k = empire.lore.unit(u.kind)
+        let up = lift(u)
+        let y = empire.land.height(w.ground.heights, x, z) + up
+        let c = empire.lore.side_colour(u.owner)
+        let row = (s.poses.len() / 240).to_f32()
+        let clip_t = if u.clip == .Strike || u.clip == .Cast { u.clip_t + t * empire.sim.DT / std.f32.min(k.pace, 1.1) } else if u.clip == .Walk || u.clip == .Die { u.clip_t } else { u.clip_t + t * empire.sim.DT }
+        empire.figures.pose(s.rigs[u.kind], u.clip, clip_t, mut s.poses)
+        let fade: f32 = if u.life == .Fallen { std.f32.smoothstep(17.0, 24.0, u.age) } else if u.loan > 0.0 { std.f32.max(0.0, 1.0 - u.loan * 0.5) } else { 0.0 }
+        let size: f32 = match u.kind { empire.lore.WYRM => 1.25, 20 => 1.12, _ => 1.22 }
+        s.add(u.kind, [x, y - fade * 0.4, z, u.pface + (u.face - u.pface) * t, size, row, if u.loan > 0.0 { 0.0 - 0.5 } else if u.life == .Fallen { std.f32.max(0.0, 0.35 - u.age * 2.0) } else { u.flash * 0.35 }, 1.0, c.x, c.y, c.z, 1.0 - fade * 0.98, 0.0, 0.0, i.to_f32(), 0.0 - 1.0])
+        if u.life != .Alive { continue }
+        let chosen = holds(picked, .Unit(empire.sim.ref_unit(w, i)))
+        if chosen { let q = ring_colour(u.owner); mark(mut s, x, z, k.size * 1.35 + 0.22, 0.0, q.x, q.y, q.z, 0.95, 0.0, 0.0, 0.0) }
+        // Something flying needs a mark to show where it is over the ground.
+        if up > 0.0 && !chosen { mark(mut s, x, z, k.size * 1.4, 0.0, 0.0, 0.0, 0.0, 0.45, 5.0, 0.5, 0.0) }
+        if chosen || u.hp < k.hp * 0.995 { let (tall, _) = girth(u.kind); bar(mut s, x, y + tall * size + 0.45, z, u.hp / k.hp, u.owner, if k.size > 1.0 { 30.0 } else { 15.0 }) }
+        // What they carry home.
+        if u.load >= 10.0 && k.works {
+            let (bx, bz) = (x - u.face.sin() * 0.35, z - u.face.cos() * 0.35)
+            if u.cargo == 1 { s.sparks_later(bx, y + 1.45, bz) }
+        }
+    }
+}
+/// A glint of gold over a loaded worker's shoulder.
+priv fn Scene.sparks_later(mut s: Scene, x: f32, y: f32, z: f32) { if s.rng.below(9) == 0 { s.puff(Speck { x: x, y: y, z: z, vy: 0.3, size: 0.11, r: 1.0, g: 0.7, b: 0.2, a: 0.9, kind: 1.0, life: 0.4 }) } }
+
+priv fn shots(mut s: Scene, w: empire.sim.World, v: Window, dt: f32, mut lights: Vec<Lamp>) {
+    for q in w.shots {
+        if !v.holds(q.x, q.z, 4.0) || !empire.sim.visible(w, q.x, q.z) { continue }
+        let yaw = (q.tx - q.sx).atan2(q.tz - q.sz)
+        match q.what {
+            .Hex => {
+                lights.push(Lamp { x: q.x, y: q.y, z: q.z, reach: 6.0, r: 3.0, g: 0.2, b: 0.25, left: 1.0, span: 1.0 })
+                for _ in 0..2 { s.puff(Speck { x: q.x + s.rng.range_f32(-0.1, 0.1), y: q.y + s.rng.range_f32(-0.1, 0.1), z: q.z, size: 0.36, grow: 0.0 - 0.6, r: 1.0, g: 0.05, b: 0.09, a: 0.7, kind: 1.0, life: 0.35 }) }
+            }
+            .Fire => {
+                lights.push(Lamp { x: q.x, y: q.y, z: q.z, reach: 13.0, r: 9.0, g: 3.6, b: 0.8, left: 1.0, span: 1.0 })
+                for _ in 0..5 { let r = s.rng.unit_f32(); s.puff(Speck { x: q.x + s.rng.range_f32(-0.4, 0.4), y: q.y + s.rng.range_f32(-0.4, 0.4), z: q.z + s.rng.range_f32(-0.4, 0.4), vx: (q.tx - q.sx) / q.span * 0.35, vy: 0.6, vz: (q.tz - q.sz) / q.span * 0.35, size: 0.6 + r * 0.7, grow: 0.7, r: 1.0, g: 0.34, b: 0.06, a: 0.7, kind: 3.0, life: 0.5 + r * 0.3, drag: 2.0, seed: r }) }
+            }
+            what => {
+                let model = if what == .Bolt { BOLT } else { ARROW }
+                s.add(model, [q.x, q.y, q.z, yaw, 1.5, 0.0 - 1.0, 0.0, 1.0, 0.1, 0.1, 0.1, 1.0, 0.0, 0.0, 0.0, 0.0 - 1.0])
+                s.puff(Speck { x: q.x, y: q.y, z: q.z, size: 0.07, grow: 0.05, r: 0.55, g: 0.52, b: 0.48, a: 0.25, kind: 0.0, life: 0.25 })
+            }
+        }
+    }
+    let _ = dt
+}
+
+priv fn rain(mut s: Scene, w: empire.sim.World, q: empire.sim.Storm, dt: f32) {
+    let y = empire.land.height(w.ground.heights, q.x, q.z)
+    let n = (dt * 190.0).to_u64() + 1
+    for _ in 0..n {
+        let a = s.rng.range_f32(0.0, 6.28)
+        let d = s.rng.unit_f32().sqrt() * 4.6
+        s.puff(Speck { x: q.x + a.sin() * d, y: y + 9.0, z: q.z + a.cos() * d, vx: 0.8, vy: 0.0 - 21.0, size: 0.42, r: 0.75, g: 0.02, b: 0.03, a: 0.85, kind: 4.0, turn: 1.55, long: 1.0, life: 0.42 })
+        if s.rng.below(5) == 0 { s.puff(Speck { x: q.x + a.sin() * d, y: y + 0.1, z: q.z + a.cos() * d, vy: 1.4, size: 0.12, r: 0.4, g: 0.01, b: 0.012, a: 0.9, kind: 2.0, life: 0.3, fall: 8.0 }) }
+    }
+    if s.rng.unit_f32() < dt * 9.0 { let a = s.rng.range_f32(0.0, 6.28); let d = s.rng.range_f32(0.0, 4.0); stain(mut s, q.x + a.sin() * d, q.z + a.cos() * d, 0.8, 0.10, 0.004, 0.006, 0.8, 1.0, 25.0) }
+}
+
+priv fn ghost(mut s: Scene, w: empire.sim.World, kind: u64, turn: u64, ok: bool, x: f32, z: f32) {
+    let k = empire.lore.house(kind)
+    let (cx, cz) = empire.sim.footprint(kind, turn, x, z)
+    let (kw, kd) = empire.sim.spans(kind, turn)
+    let (gx, gz) = (cx.to_f32() + kw.to_f32() * 0.5, cz.to_f32() + kd.to_f32() * 0.5)
+    let c = if ok { empire.geo.v(0.35, 0.9, 0.35) } else { empire.geo.v(1.0, 0.10, 0.06) }
+    mark(mut s, gx, gz, std.num.max(k.w, k.d).to_f32() * 0.5 + 0.3, 0.0, c.x, c.y, c.z, 0.85, 4.0, 0.0, k.w.to_f32())
+    let y = empire.land.height(w.ground.heights, gx, gz)
+    let d = empire.lore.side_colour(0)
+    s.add(22 + kind, [gx, y, gz, empire.sim.facing(turn), 1.0, 0.0 - 1.0, if ok { 0.0 - 1.0 } else { 1.0 }, 1.0, d.x, d.y, d.z, 0.62, 0.0, 0.0, 0.0, k.tall])
+}
+
+/// Snow in the north-west, ash in the south-west, fireflies in the woods at night.
+priv fn weather(mut s: Scene, w: empire.sim.World, v: Window, dt: f32, night: f32) {
+    let n = (dt * 50.0).to_u64() + 1
+    for _ in 0..n {
+        let x = s.rng.range_f32(v.x0, v.x1)
+        let z = s.rng.range_f32(v.z0, v.z1)
+        if x < 1.0 || z < 1.0 || x > 190.0 || z > 190.0 { continue }
+        let c = empire.sim.at(x, z)
+        let y = empire.land.height(w.ground.heights, x, z)
+        let roll = s.rng.unit_f32() * 255.0
+        if roll < w.ground.snow[c].to_f32() { s.puff(Speck { x: x, y: y + 8.0, z: z, vx: 0.8, vy: 0.0 - 1.9, vz: 0.3, size: 0.045, r: 0.8, g: 0.85, b: 0.95, a: 0.7, kind: 2.0, life: 4.0 }) }
+        else if s.rng.below(5) == 0 && roll < w.ground.ash[c].to_f32() { s.puff(Speck { x: x, y: y + 3.5, z: z, vx: 0.6, vy: 0.0 - 0.5, vz: 0.2, size: 0.05, r: 0.9, g: 0.16, b: 0.06, a: 0.55, kind: 1.0, life: 4.0 }) }
+        else if night > 0.4 && s.rng.below(3) == 0 && roll < w.ground.forest[c].to_f32() + w.ground.meadow[c].to_f32() * 0.3 { s.puff(Speck { x: x, y: y + s.rng.range_f32(0.4, 2.0), z: z, vx: s.rng.range_f32(-0.4, 0.4), vy: s.rng.range_f32(-0.1, 0.2), vz: s.rng.range_f32(-0.4, 0.4), size: 0.09, r: 0.7, g: 1.0, b: 0.25, a: 0.7, kind: 1.0, life: 2.6 }) }
+        else if s.rng.below(26) == 0 { smoke(mut s, x, y + 0.2, z, 2.6 + night * 1.6, 0.13) }
+    }
+}
+
+priv fn age(mut s: Scene, v: Window, dt: f32) {
+    let old = std.mem.take(mut s.specks)
+    s.sparks.clear()
+    for item in old {
+        let p = item.clone()
+        p.age += dt
+        if p.age >= p.life { continue }
+        let slow = 1.0 - std.f32.min(p.drag * dt, 0.9)
+        p.vx = p.vx * slow
+        p.vz = p.vz * slow
+        p.vy = p.vy * slow - p.fall * dt
+        p.x += p.vx * dt
+        p.y += p.vy * dt
+        p.z += p.vz * dt
+        p.size = std.f32.max(p.size + p.grow * dt, 0.01)
+        p.turn += p.spin * dt
+        s.specks.push(p)
+        if !v.holds(p.x, p.z, 3.0) { continue }
+        let t = p.age / p.life
+        let fade = std.f32.min(t * 6.0, 1.0) * (1.0 - t * t)
+        let row: [f32; 12] = [p.x, p.y, p.z, p.size, p.r, p.g, p.b, p.a * fade, p.kind, p.turn, p.long, p.seed]
+        for q in row { s.sparks.push(q) }
+    }
+    let marks = std.mem.take(mut s.stains)
+    for item in marks {
+        let q = item.clone()
+        q.age += dt
+        if q.age >= q.life { continue }
+        if v.holds(q.x, q.z, 4.0) {
+            let t = q.age / q.life
+            let a = if q.kind == 2.0 { q.a } else { q.a * std.f32.min(q.age * 2.0, 1.0) * (1.0 - std.f32.smoothstep(0.7, 1.0, t)) }
+            mark(mut s, q.x, q.z, q.size * (if q.kind == 1.0 { std.f32.min(0.4 + q.age * 0.5, 1.0) } else { 1.0 }), q.turn, q.r, q.g, q.b, a, q.kind, if q.kind == 2.0 { t } else { q.seed }, 0.0)
+        }
+        s.stains.push(q)
+    }
+    let lamps = std.mem.take(mut s.lamps)
+    for item in lamps { let q = item.clone(); q.left -= dt; if q.left > 0.0 { s.lamps.push(q) } }
+}
+
+// ---------- the small map ----------
+
+/// 192 by 192 RGBA: ground, water, owners' colours, fog, houses and creatures.
+pub fn chart(mut s: Scene, w: empire.sim.World, mut out: [u8]) {
+    let n = empire.sim.SIZE
+    if out.len() < n * n * 4 { return }
+    if s.base.is_empty() {
+        for i in 0..n * n {
+            let (x, z) = (i % n, i / n)
+            let g = w.ground
+            let h = g.heights[z * (n + 1) + x]
+            let light = std.f32.clamp(0.8 + (g.heights[z * (n + 1) + x + 1] - h) * 0.0 - (g.heights[(z + 1) * (n + 1) + x] - h) * 0.28 + h * 0.035, 0.45, 1.6)
+            let (m, f, q, a) = (g.meadow[i].to_f32() / 255.0, g.forest[i].to_f32() / 255.0, g.snow[i].to_f32() / 255.0, g.ash[i].to_f32() / 255.0)
+            let (r, gg, b) = (92.0 * m + 48.0 * f + 168.0 * q + 62.0 * a, 96.0 * m + 74.0 * f + 176.0 * q + 54.0 * a, 54.0 * m + 40.0 * f + 190.0 * q + 54.0 * a)
+            let road = g.road[i].to_f32() / 255.0 * 0.5
+            if h < empire.land.LEVEL { s.base.push(26); s.base.push(40); s.base.push(56) } else {
+                s.base.push((std.f32.lerp(r, 128.0, road) * light).to_u8())
+                s.base.push((std.f32.lerp(gg, 108.0, road) * light).to_u8())
+                s.base.push((std.f32.lerp(b, 80.0, road) * light).to_u8())
+            }
+        }
+    }
+    for i in 0..n * n {
+        let (x, z) = (i % n, i / n)
+        let f = (z / 2 * 96 + x / 2) * 2
+        let (seen, sight) = (s.fog[f], s.fog[f + 1])
+        let l = w.ground.land[i].to_u64()
+        let owner = w.lands[l].owner
+        let (r, g, b) = (s.base[i * 3].to_f32(), s.base[i * 3 + 1].to_f32(), s.base[i * 3 + 2].to_f32())
+        if w.rooted[i] > 0 { r = r * 0.62; g = g * 0.68; b = b * 0.62 }
+        if owner < 7 {
+            let c = map_colour(owner)
+            let k: f32 = if w.ground.edge[i] < 26 { 0.75 } else { 0.24 }
+            r = std.f32.lerp(r, c.x, k)
+            g = std.f32.lerp(g, c.y, k)
+            b = std.f32.lerp(b, c.z, k)
+        }
+        let dim = seen * (0.5 + 0.5 * sight)
+        out[i * 4] = (r * dim + 8.0).to_u8()
+        out[i * 4 + 1] = (g * dim + 6.0).to_u8()
+        out[i * 4 + 2] = (b * dim + 7.0).to_u8()
+        out[i * 4 + 3] = 255
+    }
+    for h in w.houses {
+        if h.life != .Alive || !empire.sim.explored(w, h.x, h.z) { continue }
+        let k = empire.lore.house(h.kind)
+        let c = if h.kind == empire.lore.MINE { empire.geo.v(232.0, 184.0, 60.0) } else if h.owner == 7 { empire.geo.v(210.0, 205.0, 195.0) } else { map_colour(h.owner) }
+        dot(mut out, h.x, h.z, std.num.max(k.w / 2, 1) + 1, empire.geo.v(8.0, 6.0, 6.0))
+        dot(mut out, h.x, h.z, std.num.max(k.w / 2, 1), c)
+    }
+    for u in w.units {
+        if u.life != .Alive || (u.owner != 0 && !empire.sim.visible(w, u.x, u.z)) { continue }
+        let c = map_colour(u.owner)
+        dot(mut out, u.x, u.z, if u.kind >= 20 || u.kind == empire.lore.LORD { 2 } else { 1 }, c.mix(empire.geo.v(255.0, 255.0, 255.0), 0.35))
+    }
+}
+priv fn map_colour(side: u64) -> empire.geo.V3 { match side { 0 => empire.geo.v(196.0, 24.0, 30.0), 1 => empire.geo.v(66.0, 110.0, 210.0), 2 => empire.geo.v(104.0, 170.0, 74.0), 3 => empire.geo.v(222.0, 134.0, 44.0), 4 => empire.geo.v(150.0, 120.0, 104.0), 5 => empire.geo.v(126.0, 146.0, 92.0), _ => empire.geo.v(240.0, 90.0, 30.0) } }
+priv fn dot(mut out: [u8], x: f32, z: f32, r: u64, c: empire.geo.V3) {
+    let (cx, cz) = (x.to_u64(), z.to_u64())
+    for q in cz.saturating_sub(r)..std.num.min(cz + r, 191) {
+        for p in cx.saturating_sub(r)..std.num.min(cx + r, 191) {
+            let i = (q * 192 + p) * 4
+            out[i] = c.x.to_u8()
+            out[i + 1] = c.y.to_u8()
+            out[i + 2] = c.z.to_u8()
+        }
+    }
+}

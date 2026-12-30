@@ -1,0 +1,422 @@
+namespace empire.organ
+
+// A pipe organ in a stone church, and the music it plays. Pipes are wave
+// tables built from the ranks each stop draws; the church is a ring of delays.
+// All the music was written for this game: one theme, turned six ways.
+
+pub const TITLE: u64 = 0
+pub const DAY: u64 = 1
+pub const NIGHT: u64 = 2
+pub const BATTLE: u64 = 3
+pub const VICTORY: u64 = 4
+pub const DEFEAT: u64 = 5
+
+@derive(Copy)
+pub struct Pipe { pub at: f32, pub len: f32, pub note: f32, pub loud: f32, pub stop: u64 }
+
+// Stops.
+priv const FLUTE: u64 = 0
+priv const PLENUM: u64 = 1
+priv const REED: u64 = 2
+priv const PEDAL: u64 = 3
+priv const CELESTE: u64 = 4
+priv const DRUM: u64 = 9
+
+pub struct Score { pub pipes: Vec<Pipe>, pub beat: f32, pub end: f32, pub loops: bool }
+
+// ---------- writing music ----------
+
+priv fn step_of(c: u8) -> u64 { match c { 99 => 0, 100 => 2, 101 => 4, 102 => 5, 103 => 7, 97 => 9, _ => 11 } }
+
+/// Play a line written as text: "a4q" is A above middle C for a quarter; "e s t"
+/// are 8th, 16th and 32nd, "h w" longer, "." adds half, "#" and "b" bend, "-q" rests.
+/// Returns the beat after the last note.
+pub fn Score.line(mut s: Score, text: str, from: f32, stop: u64, loud: f32, up: f32) -> f32 { s.sing(text, from, stop, loud, up, 1.0) }
+/// The same, with every note `slow` times as long.
+pub fn Score.sing(mut s: Score, text: str, from: f32, stop: u64, loud: f32, up: f32, slow: f32) -> f32 {
+    let at = from
+    for word in text.split(" ") {
+        let b: [u8] = word
+        if b.is_empty() { continue }
+        let i: u64 = 0
+        let rest = b[0] == 45
+        let note: f32 = 0.0
+        if rest { i = 1 } else {
+            note = step_of(b[0]).to_f32()
+            i = 1
+            if b[i] == 35 { note += 1.0; i += 1 } else if b[i] == 98 { note -= 1.0; i += 1 }
+            note += (b[i] - 48).to_f32() * 12.0 + 12.0
+            i += 1
+        }
+        let len: f32 = match b[i] { 119 => 4.0, 104 => 2.0, 113 => 1.0, 101 => 0.5, 115 => 0.25, _ => 0.125 }
+        if i + 1 < b.len() { len = len * 1.5 }
+        len = len * slow
+        if !rest { s.pipes.push(Pipe { at: at * s.beat, len: len * s.beat * 0.94, note: note + up, loud: loud, stop: stop }) }
+        at += len
+    }
+    at
+}
+priv fn Score.play(mut s: Score, at: f32, len: f32, note: f32, stop: u64, loud: f32) { s.pipes.push(Pipe { at: at * s.beat, len: len * s.beat, note: note, loud: loud, stop: stop }) }
+
+/// The notes of a chord such as "Cm", "G7", "Bb" or "C#o", as steps above C.
+priv fn chord(name: str) -> Vec<u64> {
+    let b: [u8] = name
+    let root = step_of(b[0] + 32)
+    let i: u64 = 1
+    if b.len() > 1 && b[1] == 35 { root += 1; i = 2 } else if b.len() > 1 && b[1] == 98 { root += 11; i = 2 }
+    let kind = name[i..name.len()]
+    let up: Vec<u64> = if kind == "m" { [0, 3, 7] } else if kind == "7" { [0, 4, 7, 10] } else if kind == "o" { [0, 3, 6, 9] } else { [0, 4, 7] }
+    [(root + u) % 12 for u in up]
+}
+/// Four voices of a chord from `low` up, close together.
+priv fn voices(name: str, low: f32) -> Vec<f32> {
+    let set = chord(name)
+    let out: Vec<f32> = []
+    let n = low
+    while out.len() < 5 { if set.contains(n.to_u64() % 12) { out.push(n) }; n += 1.0 }
+    out
+}
+
+pub fn score(which: u64) -> Score {
+    match which { TITLE => overture(), DAY => procession(), NIGHT => vigil(), BATTLE => battle(), VICTORY => victory(), _ => defeat() }
+}
+
+// The theme of the house of Nocturne: a leap up, a sour step down, and a slow
+// turn home. The second half climbs, sinks through A flat, and stays open.
+priv const CALL: str = "g4h. d5q c#5h. bb4q a4q bb4q c5q f#4q g4w"
+priv const REPLY: str = "bb4h. eb5q d5q c5h g4q ab4h c5h bb4q a4q f#4h"
+priv fn harmony(bar: u64) -> (str, f32) {
+    match bar % 8 { 0 => ("Gm", 43.0), 1 => ("C#o", 37.0), 2 => ("D7", 38.0), 3 => ("Gm", 43.0), 4 => ("Eb", 39.0), 5 => ("Cm", 36.0), 6 => ("Ab", 44.0), _ => ("D7", 38.0) }
+}
+
+/// Title: the feet begin alone, the hands answer, and the theme enters in full.
+priv fn overture() -> Score {
+    let s = Score { pipes: [], beat: 0.66, end: 0.0, loops: true }
+    // Three climbs, each higher, each broken off by a chord.
+    let climbs = ["g2e d3e g3e bb3e", "c#3e g3e bb3e c#4e", "d3e a3e c4e f#4e"]
+    let tops = ["Gm", "C#o", "D7"]
+    for i in 0..3 {
+        let at = i.to_f32() * 6.0
+        s.line(climbs[i], at, PEDAL, 0.8, 0.0)
+        s.line(climbs[i], at, REED, 0.34, 12.0)
+        for n in voices(tops[i], 55.0 + i.to_f32() * 3.0) { s.play(at + 2.0, 2.8, n, PLENUM, 0.36) }
+        s.play(at + 2.0, 2.8, [43.0f32, 37.0, 38.0][i], PEDAL, 0.7)
+    }
+    s.line("f#5s g5s a5s bb5s c6s bb5s a5s f#5s d5s c5s bb4s a4s f#4s eb4s d4s c4s", 17.0, PLENUM, 0.42, 0.0)
+    // The theme twice: first broad, then over running hands.
+    for turn in 0..2 {
+        let from = 21.0 + turn.to_f32() * 32.0
+        for up in [0.0f32, 12.0] { let mid = s.line(CALL, from, if up > 0.0 { PLENUM } else { REED }, if up > 0.0 { 0.3 } else { 0.42 }, up); s.line(REPLY, mid, if up > 0.0 { PLENUM } else { REED }, if up > 0.0 { 0.3 } else { 0.42 }, up) }
+        for bar in 0..8 {
+            let at = from + bar.to_f32() * 4.0
+            let (name, foot) = harmony(bar)
+            let v = voices(name, 55.0)
+            if turn == 0 {
+                s.play(at, 3.9, foot, PEDAL, 0.7)
+                for n in v[0..4] { s.play(at, 1.9, n, PLENUM, 0.26); s.play(at + 2.0, 0.9, n, PLENUM, 0.24); s.play(at + 3.0, 0.9, n, PLENUM, 0.24) }
+            } else {
+                s.play(at, 1.9, foot, PEDAL, 0.7)
+                s.play(at + 2.0, 0.95, foot + 12.0, PEDAL, 0.6)
+                s.play(at + 3.0, 0.95, foot, PEDAL, 0.6)
+                // Groups of six, six and four pull against the beat.
+                let run: [u64; 16] = [0, 1, 3, 4, 2, 1, 0, 1, 3, 4, 2, 1, 4, 3, 2, 1]
+                for k in 0..16 { s.play(at + k.to_f32() * 0.25, 0.24, v[run[k]] + (if k % 6 == 3 { 12.0 } else { 0.0 }), PLENUM, 0.32) }
+            }
+        }
+    }
+    s.play(85.0, 7.0, 31.0 + 12.0, PEDAL, 0.8)
+    for n in voices("Gm", 50.0) { s.play(85.0, 6.6, n, PLENUM, 0.34) }
+    s.end = 94.0 * s.beat
+    s
+}
+
+/// Day: variations over a four-bar bass of its own.
+priv fn procession() -> Score {
+    let s = Score { pipes: [], beat: 0.72, end: 0.0, loops: true }
+    let ground = "g2h. bb2q c3h d3h eb3h. d3q ab2h d3h"
+    let spans: [(f32, f32, str); 7] = [(0.0, 4.0, "Gm"), (4.0, 2.0, "Cm"), (6.0, 2.0, "D"), (8.0, 3.0, "Eb"), (11.0, 1.0, "D"), (12.0, 2.0, "Ab"), (14.0, 2.0, "D7")]
+    let over = "d5h. c5q eb5q c5q a4h bb4h. a4q c5h f#4h"
+    let high = "bb5h a5q g5q g5q eb5q f#5q a5q g5h. f#5q eb5q c5q d5h"
+    for turn in 0..10 {
+        let from = turn.to_f32() * 16.0
+        s.line(ground, from, PEDAL, if turn == 0 { 0.8 } else { 0.6 }, 0.0)
+        for k in 0..7 {
+            let (at, len, name) = spans[k]
+            let v = voices(name, 58.0)
+            let t = from + at
+            let beats = len.to_u64()
+            match turn {
+                0 => {}
+                1 | 2 => for b in 0..beats { for n in v[0..3] { s.play(t + b.to_f32() + 0.5, 0.45, n, FLUTE, 0.4) } }
+                3 | 4 => for b in 0..beats * 2 { let order: [u64; 5] = [0, 2, 4, 1, 3]; s.play(t + b.to_f32() * 0.5, 0.48, v[order[(b + k) % 5]] + 12.0, FLUTE, 0.42); if turn == 4 { s.play(t + b.to_f32() * 0.5 + 0.25, 0.24, v[order[(b + k + 2) % 5]], FLUTE, 0.32) } }
+                5 | 9 => for n in v[0..3] { s.play(t, len * 0.97, n, CELESTE, 0.42) }
+                6 | 7 => {
+                    let order: [u64; 6] = [4, 2, 3, 1, 2, 0]
+                    for b in 0..beats * 4 { s.play(t + b.to_f32() * 0.25, 0.24, v[order[b % 6]], PLENUM, 0.32) }
+                    if turn == 7 { for n in v[0..3] { s.play(t, len * 0.96, n - 12.0, PLENUM, 0.24) } }
+                }
+                _ => for b in 0..beats { let q = t + b.to_f32(); for n in v[0..4] { s.play(q, 0.6, n, PLENUM, 0.28); if b % 2 == 1 { s.play(q + 0.67, 0.3, n, PLENUM, 0.22) } } }
+            }
+        }
+        if turn == 2 || turn == 5 { s.line(over, from, FLUTE, 0.66, 0.0) }
+        if turn == 4 || turn == 9 { s.line(high, from, FLUTE, 0.5, 0.0) }
+        if turn == 7 { s.line(over, from, REED, 0.36, 0.0) }
+        if turn == 8 { s.line(high, from, REED, 0.32, 0.0 - 12.0) }
+    }
+    s.end = 160.0 * s.beat
+    s
+}
+
+/// Night: the theme half asleep, over a held fifth.
+priv fn vigil() -> Score {
+    let s = Score { pipes: [], beat: 0.92, end: 0.0, loops: true }
+    for turn in 0..3 {
+        let from = turn.to_f32() * 32.0
+        for bar in 0..8 {
+            let at = from + bar.to_f32() * 4.0
+            // The last turn hears the reply before the call.
+            let (name, foot) = harmony(if turn == 2 { bar + 4 } else { bar })
+            let v = voices(name, 55.0)
+            s.play(at, 3.95, foot, PEDAL, 0.45)
+            if turn == 0 { s.play(at, 3.95, 55.0, CELESTE, 0.2) }
+            for n in v[0..3] { s.play(at + 0.05, 3.8, n, CELESTE, 0.27) }
+            if turn > 0 {
+                let order: [u64; 6] = [4, 2, 3, 1, 2, 3]
+                for k in 0..6 { s.play(at + k.to_f32() * 0.6667, 0.64, v[order[k]] + 12.0, FLUTE, if turn == 1 { 0.24 } else { 0.16 }) }
+            }
+        }
+        let (first, then) = if turn == 2 { (REPLY, CALL) } else { (CALL, REPLY) }
+        let stop = if turn == 1 { FLUTE } else { CELESTE }
+        let up: f32 = if turn == 1 { 12.0 } else { 0.0 }
+        let mid = s.line(first, from, stop, if turn == 1 { 0.5 } else { 0.72 }, up)
+        s.line(then, mid, stop, if turn == 1 { 0.5 } else { 0.72 }, up)
+    }
+    s.end = 96.0 * s.beat
+    s
+}
+
+/// Battle: groups of six against the bar, a stamping bass, and the theme in the reeds.
+priv fn battle() -> Score {
+    let s = Score { pipes: [], beat: 0.42, end: 0.0, loops: true }
+    for bar in 0..40 {
+        let at = bar.to_f32() * 4.0
+        let section = bar / 8
+        let (name, low) = harmony(bar)
+        let v = voices(name, if section == 3 { 67.0 } else { 60.0 })
+        for k in 0..16 {
+            let t = at + k.to_f32() * 0.25
+            if section == 4 {
+                let hit = k == 0 || k == 3 || k == 6 || k == 10 || k == 12
+                if hit { for n in v[0..4] { s.play(t, 0.44, n, REED, 0.2); s.play(t, 0.44, n - 12.0, PLENUM, 0.25) } }
+            } else {
+                let run: [u64; 6] = if section % 2 == 0 { [0, 2, 4, 1, 3, 4] } else { [4, 3, 1, 3, 2, 0] }
+                s.play(t, 0.24, v[run[(if k < 12 { k } else { k - 10 }) % 6]], PLENUM, 0.38)
+                if section >= 2 { s.play(t, 0.24, v[run[(if k < 12 { k } else { k - 10 }) % 6]] - 12.0, PLENUM, 0.24) }
+            }
+        }
+        let stamp: [(f32, f32, f32); 5] = [(0.0, 0.7, 0.0), (0.75, 0.7, 0.0), (1.5, 0.95, 12.0), (2.5, 0.45, 0.0), (3.0, 0.9, 7.0)]
+        for g in stamp { s.play(at + g.0, g.1, low + g.2, PEDAL, 0.55) }
+        let beats: [f32; 5] = [0.0, 0.75, 1.5, 2.5, 3.0]
+        for b in beats { s.play(at + b, 0.6, if name == "D7" { 38.0 } else { 43.0 }, DRUM, if b == 0.0 { 0.9 } else { 0.5 }) }
+        if bar % 8 == 7 { for k in 0..8 { s.play(at + 2.0 + k.to_f32() * 0.25, 0.3, 38.0, DRUM, 0.3 + k.to_f32() * 0.07) } }
+    }
+    for section in [1.0f32, 3.0] { let mid = s.line(CALL, section * 32.0, REED, 0.44, 0.0); s.line(REPLY, mid, REED, 0.44, 0.0) }
+    s.end = 160.0 * s.beat
+    s
+}
+
+/// Victory: the theme at last in the major.
+priv fn victory() -> Score {
+    let s = Score { pipes: [], beat: 0.6, end: 0.0, loops: false }
+    let song = "g4h. d5q c#5h. b4q a4q b4q c5q f#4q g4w b4h. e5q d5q c5h g4q a4h c5h b4q a4q f#4h g4w g4w"
+    for up in [0.0f32, 12.0] { s.line(song, 0.0, if up > 0.0 { PLENUM } else { REED }, if up > 0.0 { 0.26 } else { 0.42 }, up) }
+    let bars: [(str, f32); 9] = [("G", 43.0), ("A7", 45.0), ("D7", 38.0), ("G", 43.0), ("Em", 40.0), ("C", 36.0), ("Am", 45.0), ("D7", 38.0), ("G", 43.0)]
+    for i in 0..9 {
+        let at = i.to_f32() * 4.0
+        let (name, foot) = bars[i]
+        let long: f32 = if i == 8 { 7.5 } else { 3.9 }
+        s.play(at, long, foot, PEDAL, 0.7)
+        let v = voices(name, 55.0)
+        for n in v[0..4] { s.play(at, long, n, PLENUM, 0.26) }
+        if i < 8 { let o: [u64; 6] = [0, 2, 4, 1, 3, 4]; for k in 0..16 { s.play(at + k.to_f32() * 0.25, 0.2, v[o[k % 6]] + 12.0, PLENUM, 0.18) } }
+        s.play(at, 1.0, 43.0, DRUM, 0.8)
+    }
+    s.end = 44.0 * s.beat
+    s
+}
+
+/// Defeat: the call once more, too slow, sinking through A flat to nothing.
+priv fn defeat() -> Score {
+    let s = Score { pipes: [], beat: 0.5, end: 0.0, loops: false }
+    let song = "g4h. d5q c#5h. bb4q a4q bb4q c5q f#4q ab4w g4w"
+    for up in [0.0f32, 0.0 - 12.0] { s.sing(song, 0.0, REED, 0.5, up, 2.0) }
+    let bars: [(str, f32); 5] = [("Gm", 43.0), ("C#o", 37.0), ("D7", 38.0), ("Ab", 44.0), ("Gm", 43.0)]
+    for i in 0..5 {
+        let at = i.to_f32() * 8.0
+        let (name, foot) = bars[i]
+        for n in voices(name, 50.0)[0..4] { s.play(at, 7.8, n, PLENUM, 0.26) }
+        s.play(at, 7.8, foot, PEDAL, 0.8)
+        s.play(at, 1.0, 43.0, DRUM, 0.7)
+        s.play(at + 4.0, 1.0, 43.0, DRUM, 0.4)
+    }
+    s.end = 40.0 * s.beat
+    s
+}
+
+// ---------- sounding it ----------
+
+priv const TABLE: u64 = 2048
+
+/// Ranks of a stop: pitch as a multiple of the 16-foot pipe, loudness, and how fast its overtones fade.
+priv fn ranks(stop: u64) -> Vec<(u64, f32, f32)> {
+    match stop {
+        FLUTE => [(2, 1.0, 2.6), (4, 0.42, 2.6), (8, 0.08, 2.5)]
+        PLENUM => [(2, 1.0, 1.35), (4, 0.62, 1.4), (6, 0.26, 1.6), (8, 0.42, 1.5), (12, 0.2, 1.7), (16, 0.17, 1.8), (1, 0.18, 2.4)]
+        REED => [(2, 1.0, 0.82), (1, 0.3, 1.2), (4, 0.3, 1.2)]
+        PEDAL => [(1, 1.0, 1.3), (2, 0.7, 1.35), (4, 0.3, 1.5), (1, 0.32, 0.9)]
+        _ => [(2, 1.0, 1.5), (2, 0.4, 1.0), (4, 0.16, 2.0)]
+    }
+}
+
+/// One turn of the sum of a stop's ranks, without overtones above hearing.
+priv fn table(stop: u64, hz: f32, rate: f32) -> Vec<f32> {
+    let top = std.num.min((std.f32.min(rate * 0.42, 9500.0) / hz).to_u64(), 160)
+    let parts = Vec.filled<f32>(top + 1, 0.0)
+    for r in ranks(stop) {
+        let k: u64 = 1
+        while r.0 * k <= top { parts[r.0 * k] += r.1 / k.to_f32().pow(r.2); k += 1 }
+    }
+    let out = Vec.filled<f32>(TABLE + 1, 0.0)
+    let power: f32 = 0.0
+    for h in 1..top + 1 {
+        if parts[h] < 0.0004 { continue }
+        power += parts[h] * parts[h]
+        // Spread the phases, or every pipe would peak at once.
+        let (s, c) = (h.to_f32() * empire.geo.PI * 2.0 / TABLE.to_f32()).sin_cos()
+        let (y, x) = (h.to_f32() * h.to_f32() * 0.7).sin_cos()
+        for i in 0..TABLE + 1 {
+            out[i] += y * parts[h]
+            let next = y * c + x * s
+            x = x * c - y * s
+            y = next
+        }
+    }
+    let k = 1.0 / std.f32.max(power.sqrt(), 0.001)
+    for i in 0..TABLE + 1 { out[i] = out[i] * k }
+    out
+}
+
+pub fn seconds(which: u64) -> f32 { let s = score(which); if s.loops { s.end } else { s.end + 4.0 } }
+
+/// Play a whole piece into two ears.
+pub fn render(which: u64, rate: f32, mut left: [f32], mut right: [f32]) {
+    let s = score(which)
+    let n = left.len()
+    if n == 0 || right.len() != n { return }
+    for i in 0..n { left[i] = 0.0; right[i] = 0.0 }
+    // Tables are shared by all notes of a stop within a few semitones.
+    let tables: Vec<Vec<f32>> = []
+    let known = Map.new<u64, u64>()
+    let rng = std.rand.seeded(which + 3)
+    for p in s.pipes {
+        if p.stop == DRUM { kettle(mut left, mut right, p, rate, s.loops); continue }
+        let band = (p.note / 4.0).to_u64()
+        let key = p.stop * 100 + band
+        let which_table: u64 = known.get(key) ?? 9999
+        if which_table == 9999 {
+            which_table = tables.len()
+            let hz = 440.0 * ((band.to_f32() * 4.0 + 3.0 - 69.0) / 12.0).exp2() * 0.5
+            tables.push(table(p.stop, hz, rate))
+            known.insert(key, which_table)
+        }
+        let hz = 440.0 * ((p.note - 69.0) / 12.0).exp2() * 0.5
+        let spread: f32 = if p.stop == CELESTE { 0.0028 } else { 0.0007 }
+        let step_l = hz * (1.0 + spread) / rate * TABLE.to_f32()
+        let step_r = hz * (1.0 - spread) / rate * TABLE.to_f32()
+        // Pipes stand left and right by turns, low ones in the middle.
+        let side = if p.note < 48.0 { 0.0 } else if p.note.to_u64() % 2 == 0 { 0.28 } else { 0.0 - 0.28 }
+        let level = p.loud * (match p.stop { PEDAL => 0.3, REED => 0.16, PLENUM => 0.15, FLUTE => 0.17, _ => 0.17 })
+        let (gl, gr) = (level * (1.0 - side), level * (1.0 + side))
+        let rise = rate * (if p.stop == CELESTE { 0.09 } else if p.stop == PEDAL { 0.045 } else { 0.022 })
+        let fall = rate * (if p.stop == CELESTE { 0.25 } else { 0.07 })
+        let first = (p.at * rate).to_u64()
+        let hold = std.f32.max(p.len * rate, rise)
+        let count = (hold + fall).to_u64()
+        let a: f32 = rng.range_f32(0.0, TABLE.to_f32())
+        let b: f32 = rng.range_f32(0.0, TABLE.to_f32())
+        let tab: [f32] = tables[which_table]
+        let size = TABLE.to_f32()
+        for i in 0..count {
+            let j = first + i
+            if j >= n { if s.loops { j = j % n } else { break } }
+            let t = i.to_f32()
+            let e = if t < rise { t / rise } else if t < hold { 1.0 } else { 1.0 - (t - hold) / fall }
+            let (ia, ib) = (a.to_u64(), b.to_u64())
+            left[j] += (tab[ia] + (tab[ia + 1] - tab[ia]) * (a - ia.to_f32())) * e * gl
+            right[j] += (tab[ib] + (tab[ib + 1] - tab[ib]) * (b - ib.to_f32())) * e * gr
+            a += step_l
+            b += step_r
+            if a >= size { a -= size }
+            if b >= size { b -= size }
+        }
+    }
+    church(mut left, mut right, rate, s.loops)
+    let peak: f32 = 0.001
+    for i in 0..n { peak = std.f32.max(peak, std.f32.max(left[i].abs(), right[i].abs())) }
+    let k = 0.82 / peak
+    for i in 0..n { left[i] = left[i] * k; right[i] = right[i] * k }
+}
+
+priv fn kettle(mut left: [f32], mut right: [f32], p: Pipe, rate: f32, loops: bool) {
+    let hz = 440.0 * ((p.note - 69.0) / 12.0).exp2()
+    let first = (p.at * rate).to_u64()
+    let count = (rate * 1.1).to_u64()
+    let rng = std.rand.seeded(first)
+    let soft: f32 = 0.0
+    for i in 0..count {
+        let j = first + i
+        if j >= left.len() { if loops { j = j % left.len() } else { break } }
+        let t = i.to_f32() / rate
+        let f = hz * (1.0 + 0.12 * (0.0 - t * 30.0).exp())
+        let w = t * f * empire.geo.PI * 2.0
+        soft += (rng.unit_f32() * 2.0 - 1.0 - soft) * 0.12
+        let y = (w.sin() * (0.0 - t * 4.2).exp() + 0.5 * (w * 1.5).sin() * (0.0 - t * 6.5).exp() + 0.3 * (w * 1.98).sin() * (0.0 - t * 8.0).exp() + soft * 1.6 * (0.0 - t * 38.0).exp()) * p.loud * 0.42
+        left[j] += y
+        right[j] += y
+    }
+}
+
+/// Eight delays feeding each other: four seconds of stone and air. A looping
+/// piece goes round twice, so that its start already holds the end's echo.
+priv fn church(mut left: [f32], mut right: [f32], rate: f32, loops: bool) {
+    let spans: [f32; 8] = [0.0391, 0.0473, 0.0557, 0.0631, 0.0713, 0.0797, 0.0883, 0.0971]
+    let lines: Vec<Vec<f32>> = []
+    let gains: Vec<f32> = []
+    for t in spans { lines.push(Vec.filled<f32>((t * rate).to_u64() + 1, 0.0)); gains.push((0.0 - 6.91 * t / 4.2).exp()) }
+    let heads: [u64; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    let dull: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let n = left.len()
+    let lead = if loops { std.num.min((rate * 5.0).to_u64(), n) } else { 0 }
+    for i in 0..n + lead {
+        let j = if i < lead { n - lead + i } else { i - lead }
+        let warm = i < lead
+        let (dl, dr) = (left[j], right[j])
+        let sum: f32 = 0.0
+        let v: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        for k in 0..8 {
+            dull[k] += (lines[k][heads[k]] - dull[k]) * 0.42
+            v[k] = dull[k] * gains[k]
+            sum += v[k]
+        }
+        sum = sum * 0.25
+        for k in 0..8 {
+            lines[k][heads[k]] = v[k] - sum + (if k % 2 == 0 { dl } else { dr }) * 0.36
+            heads[k] += 1
+            if heads[k] >= lines[k].len() { heads[k] = 0 }
+        }
+        if !warm {
+            left[j] = dl * 0.72 + (v[0] - v[2] + v[4] - v[6]) * 0.75
+            right[j] = dr * 0.72 + (v[1] - v[3] + v[5] - v[7]) * 0.75
+        }
+    }
+}

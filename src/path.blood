@@ -1,0 +1,90 @@
+namespace empire.path
+
+// Finding the way. One field of distances to a goal serves everyone who walks
+// there, so an army costs no more than a scout.
+
+pub const FAR: u16 = 65535
+
+/// Distance from every cell to the goal, in tenths of a cell.
+pub struct Field { pub key: u64, pub cost: Vec<u16>, pub used: u64, pub made: u64 }
+
+/// Walk outward from `seeds`. `wall` is 0 where one can stand; `tight` adds cost beside walls.
+pub fn flood(size: u64, wall: [u8], tight: [u8], seeds: [u32]) -> Vec<u16> {
+    let cost = Vec.filled<u16>(size * size, FAR)
+    // Steps cost at most 31, so 32 buckets in a ring keep the frontier in order.
+    let ring: Vec<Vec<u32>> = []
+    for _ in 0..32 { ring.push([]) }
+    for s in seeds { cost[s.to_u64()] = 0; ring[0].push(s) }
+    let left = seeds.len()
+    let at: u64 = 0
+    while left > 0 {
+        let slot = at % 32
+        let batch = std.mem.take(mut ring[slot])
+        for c in batch {
+            left -= 1
+            let here = c.to_u64()
+            if cost[here].to_u64() != at { continue }
+            let x = here % size
+            let y = here / size
+            if x == 0 || y == 0 || x + 1 >= size || y + 1 >= size { continue }
+            let n = wall[here - size] == 0
+            let s = wall[here + size] == 0
+            let w = wall[here - 1] == 0
+            let e = wall[here + 1] == 0
+            let near: [(u64, u64, bool); 8] = [(here - size, 10, n), (here + size, 10, s), (here - 1, 10, w), (here + 1, 10, e), (here - size - 1, 14, n && w), (here - size + 1, 14, n && e), (here + size - 1, 14, s && w), (here + size + 1, 14, s && e)]
+            for m in near {
+                if !m.2 || wall[m.0] != 0 { continue }
+                let total = at + m.1 + tight[m.0].to_u64()
+                if total < cost[m.0].to_u64() && total < 65000 {
+                    cost[m.0] = total.to_u16()
+                    ring[total % 32].push(m.0.to_u32())
+                    left += 1
+                }
+            }
+        }
+        at += 1
+    }
+    cost
+}
+
+/// The neighbouring cell that leads downhill, or the cell itself at the goal or when cut off.
+pub fn step(size: u64, cost: [u16], wall: [u8], here: u64) -> u64 {
+    let x = here % size
+    let y = here / size
+    if x == 0 || y == 0 || x + 1 >= size || y + 1 >= size { return here }
+    let best = here
+    let least = cost[here]
+    for m in [here - size, here + size, here - 1, here + 1] { if cost[m] < least { least = cost[m]; best = m } }
+    let diagonals: [(u64, u64, u64); 4] = [(here - size - 1, here - size, here - 1), (here - size + 1, here - size, here + 1), (here + size - 1, here + size, here - 1), (here + size + 1, here + size, here + 1)]
+    for d in diagonals { if cost[d.0] < least && wall[d.1] == 0 && wall[d.2] == 0 { least = cost[d.0]; best = d.0 } }
+    best
+}
+
+/// Whether one can walk straight from a to b.
+pub fn clear(size: u64, wall: [u8], ax: f32, az: f32, bx: f32, bz: f32) -> bool {
+    let d = (bx - ax).hypot(bz - az)
+    let n = (d * 2.5).to_u64() + 1
+    for i in 0..n + 1 {
+        let t = i.to_f32() / n.to_f32()
+        if wall[cell(size, ax + (bx - ax) * t, az + (bz - az) * t)] != 0 { return false }
+    }
+    true
+}
+
+/// Whether a cliff lies between two places. Trees, houses and lone rocks do not count.
+pub fn cliff(size: u64, wall: [u8], ax: f32, az: f32, bx: f32, bz: f32) -> bool {
+    let n = ((bx - ax).hypot(bz - az) * 2.5).to_u64() + 1
+    let run: u64 = 0
+    for i in 0..n + 1 {
+        let t = i.to_f32() / n.to_f32()
+        if wall[cell(size, ax + (bx - ax) * t, az + (bz - az) * t)] == 1 { run += 1 } else { run = 0 }
+        if run > 4 { return true }
+    }
+    false
+}
+
+@inline
+pub fn cell(size: u64, x: f32, z: f32) -> u64 {
+    let top = size.to_f32() - 1.0
+    std.f32.clamp(z, 0.0, top).to_u64() * size + std.f32.clamp(x, 0.0, top).to_u64()
+}

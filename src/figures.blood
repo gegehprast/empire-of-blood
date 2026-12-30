@@ -1,0 +1,1269 @@
+namespace empire.figures
+
+// Every creature's body, and the skeleton that moves it. A body faces +z, so
+// its right hand is at -x. Bones are numbered the same way for all bipeds.
+
+pub const BONES: u64 = 20
+pub const HIPS: u32 = 0
+pub const CHEST: u32 = 1
+pub const HEAD: u32 = 2
+pub const L_ARM: u32 = 3
+pub const L_HAND: u32 = 4
+pub const R_ARM: u32 = 5
+pub const R_HAND: u32 = 6
+pub const L_LEG: u32 = 7
+pub const L_SHIN: u32 = 8
+pub const R_LEG: u32 = 9
+pub const R_SHIN: u32 = 10
+pub const CAPE: u32 = 11
+pub const ARMS: u32 = 12
+pub const L_WING: u32 = 13
+pub const R_WING: u32 = 14
+
+@derive(Copy, Eq)
+pub enum Family { Biped, Rider, Dragon }
+
+pub struct Rig {
+    pub family: Family
+    pub parents: Vec<u32>
+    pub pivots: Vec<empire.geo.V3>
+    /// What the right hand does: see `Folk.right`.
+    pub holds: u64
+    pub hunch: f32
+    pub height: f32
+    pub winged: bool
+}
+
+@inline priv fn v(x: f32, y: f32, z: f32) -> empire.geo.V3 { empire.geo.v(x, y, z) }
+
+// What can be held.
+pub const NOTHING: u64 = 0
+pub const SWORD: u64 = 1
+pub const AXE: u64 = 2
+pub const HAMMER: u64 = 3
+pub const STAFF: u64 = 4
+pub const CROSSBOW: u64 = 5
+pub const BOW: u64 = 6
+pub const PICK: u64 = 7
+pub const GREATSWORD: u64 = 8
+pub const CLAWS: u64 = 9
+pub const TWIN: u64 = 10
+pub const LANCE: u64 = 11
+pub const CLUB: u64 = 12
+
+@derive(Copy)
+pub enum Hat { Bald, Hair, Hood, Helm, Great, Crown, Long, Horned }
+
+@derive(Copy)
+pub struct Folk {
+    pub h: f32 = 1.8
+    pub bulk: f32 = 1.0
+    pub skin: u32 = 0xB98A6C
+    pub cloth: u32 = 0x5A4632
+    pub legs: u32 = 0x2E261F
+    pub steel: u32 = 0x8C8F96
+    /// 0 none, 1 mail and leather, 2 full plate.
+    pub plate: u64 = 0
+    pub hat: Hat = .Hair
+    pub hair: u32 = 0x2A1C12
+    pub beard: bool = false
+    pub ears: bool = false
+    pub cape: bool = false
+    pub lining: u32 = 0x3A0508
+    pub robe: bool = false
+    pub hunch: f32 = 0.0
+    pub right: u64 = 0
+    pub shield: u64 = 0
+    pub eyes: u32 = 0
+    pub wings: bool = false
+}
+
+/// Scales a man's measurements to one body.
+@derive(Copy)
+priv struct Frame { x: f32, y: f32, z: f32, up: f32 }
+priv fn Frame.p(f: Frame, x: f32, y: f32, z: f32) -> empire.geo.V3 { v(x * f.x, y * f.y + f.up, z * f.z) }
+
+/// A point of the cape: `c` across and `r` down, each 0 to 6.
+priv fn cape_at(c: u64, r: u64, b: f32, u: f32) -> empire.geo.V3 {
+    let x = c.to_f32() / 6.0 - 0.5
+    let y = r.to_f32() / 6.0
+    let fold = (c.to_f32() * 2.4 + 0.6).sin() * 0.035 * (0.4 + y)
+    v(x * (0.42 + 0.34 * y) * b, (1.47 - y * 1.27) * u, (0.0 - 0.15 - y * 0.12 + x * x * 0.32) * u + fold)
+}
+
+/// A point on a shield's rim: rounded above, and drawn to a point below for a kite.
+priv fn rim(c: empire.geo.V3, i: u64, n: u64, kite: bool) -> empire.geo.V3 {
+    let (sa, ca) = (i.to_f32() / n.to_f32() * empire.geo.PI * 2.0).sin_cos()
+    let point = kite && ca < 0.0
+    let low: f32 = if point { 1.75 } else { 1.0 }
+    let thin: f32 = if point { 1.0 - ca * ca * 0.5 } else { 1.0 }
+    c.add(v(0.0, ca * 0.28 * low, sa * 0.27 * thin))
+}
+
+/// A block centred on `a`.
+priv fn slab(mut m: empire.geo.Mesh, a: empire.geo.V3, w: f32, h: f32, d: f32, t: f32) { m.block(a.x, a.y - h * 0.5, a.z, w, h, d, t) }
+priv fn part(mut m: empire.geo.Mesh, b: u32, p: empire.geo.V3, q: empire.geo.V3, r0: f32, r1: f32, k: f32) {
+    m.on(b)
+    m.lump(p, q, r0, r1, v(1.0, 1.0, 1.0), k)
+}
+
+pub struct Figure { pub mesh: empire.geo.Mesh, pub rig: Rig }
+
+pub fn figure(kind: u64) -> Figure {
+    let g = empire.geo.Mesh.new()
+    let rig = match kind {
+        0 => folk(mut g, Folk { h: 1.7, bulk: 0.95, skin: 0x7E7266, cloth: 0x4B3F33, legs: 0x2B2520, hat: .Bald, hunch: 0.25, right: PICK, eyes: 0x500808 })
+        1 => folk(mut g, Folk { h: 1.75, bulk: 0.98, skin: 0x6A6C58, cloth: 0x3B3028, legs: 0x3B3028, hat: .Bald, hunch: 0.55, right: CLAWS, ears: true, eyes: 0xFF5A20 })
+        2 => folk(mut g, Folk { skin: 0x968A82, cloth: 0x2A2224, legs: 0x1C1719, steel: 0x4A4447, plate: 1, hat: .Hood, right: CROSSBOW, cape: true, eyes: 0xFF2A18 })
+        3 => folk(mut g, Folk { h: 2.0, bulk: 1.18, skin: 0x9A8E88, cloth: 0x3A0A0E, legs: 0x1A1416, steel: 0x3B363C, plate: 2, hat: .Great, right: GREATSWORD, cape: true, eyes: 0xFF2010 })
+        4 => folk(mut g, Folk { h: 1.78, bulk: 0.86, skin: 0xA99A92, cloth: 0x4A0B14, legs: 0x1A1416, robe: true, hat: .Long, hair: 0x120C0E, right: STAFF, ears: true, eyes: 0xFF3020 })
+        5 => folk(mut g, Folk { h: 1.9, bulk: 1.12, skin: 0x5C5A5C, cloth: 0x4C4A4C, legs: 0x4C4A4C, hat: .Bald, hunch: 0.4, right: CLAWS, ears: true, eyes: 0xFFA030, wings: true })
+        6 => folk(mut g, Folk { h: 2.15, bulk: 1.12, skin: 0xA89A94, cloth: 0x1C1416, legs: 0x141012, steel: 0x2A2529, plate: 2, hat: .Crown, hair: 0x6E6864, right: SWORD, cape: true, lining: 0x7A0A12, ears: true, eyes: 0xFF1808 })
+        7 => folk(mut g, Folk { h: 1.72, cloth: 0x7A6038, legs: 0x4A3A28, right: PICK, hair: 0x4A2E18 })
+        8 => folk(mut g, Folk { h: 1.82, bulk: 1.05, cloth: 0x44506A, steel: 0x9A9DA4, plate: 1, hat: .Helm, right: SWORD, shield: 2 })
+        9 => folk(mut g, Folk { h: 1.78, bulk: 0.94, cloth: 0x4A5236, legs: 0x3A3024, hat: .Hood, right: BOW })
+        10 => rider(mut g)
+        11 => folk(mut g, Folk { h: 1.8, bulk: 0.86, skin: 0xB88E70, cloth: 0x5C6B3A, legs: 0x3E3A28, hat: .Long, hair: 0x6A5230, ears: true, right: PICK })
+        12 => folk(mut g, Folk { h: 1.92, bulk: 0.92, skin: 0xB88E70, cloth: 0x2F4A34, legs: 0x26301F, steel: 0xA99A62, plate: 1, hat: .Long, hair: 0x7E6A40, ears: true, right: TWIN })
+        13 => folk(mut g, Folk { h: 1.9, bulk: 0.88, skin: 0xB88E70, cloth: 0x31502F, legs: 0x3A3A24, hat: .Hood, hair: 0x7E6A40, ears: true, right: BOW, cape: true, lining: 0x22341E })
+        14 => treant(mut g)
+        15 => folk(mut g, Folk { h: 1.3, bulk: 1.3, skin: 0xC08866, cloth: 0x6A4A2C, legs: 0x3A2C20, hat: .Helm, steel: 0x7A6A50, beard: true, hair: 0x4E2814, right: PICK })
+        16 => folk(mut g, Folk { h: 1.38, bulk: 1.5, skin: 0xC08866, cloth: 0x4A3420, legs: 0x2E2620, steel: 0x8A7A5C, plate: 2, hat: .Horned, beard: true, hair: 0x5C2E14, right: AXE, shield: 1 })
+        17 => folk(mut g, Folk { h: 1.32, bulk: 1.35, skin: 0xC08866, cloth: 0x54402A, legs: 0x2E2620, steel: 0x8A7A5C, plate: 1, hat: .Helm, beard: true, hair: 0x55504A, right: CROSSBOW })
+        18 => golem(mut g)
+        19 => werewolf(mut g)
+        20 => troll(mut g)
+        _ => dragon(mut g)
+    }
+    Figure { mesh: move g, rig: move rig }
+}
+
+priv fn skeleton(family: Family, points: Vec<empire.geo.V3>, parents: Vec<u32>) -> Rig {
+    let rig = Rig { family: family, parents: parents.clone(), pivots: points.clone(), holds: 0, hunch: 0.0, height: 1.8, winged: false }
+    while rig.pivots.len() < BONES { rig.pivots.push(v(0.0, 0.0, 0.0)); rig.parents.push(0) }
+    rig
+}
+
+priv fn folk(mut g: empire.geo.Mesh, s: Folk) -> Rig {
+    let u = s.h / 1.8
+    let b = s.bulk * u
+    let at = Frame { x: b, y: u, z: u, up: 0.0 }
+    let shoulder = v(0.215 * b, 1.43 * u, 0.0)
+    let elbow = v(0.285 * b, 1.16 * u, 0.0 - 0.02 * u)
+    let hand = v(0.31 * b, 0.9 * u, 0.05 * u)
+    let hip = v(0.1 * b, 0.94 * u, 0.0)
+    let knee = v(0.125 * b, 0.51 * u, 0.03 * u)
+    let foot = v(0.135 * b, 0.08 * u, 0.0 - 0.02 * u)
+    let mail = s.plate == 1
+    let plated = s.plate == 2
+    let (top, stuff) = if plated { (s.steel, empire.geo.METAL) } else { (s.cloth, empire.geo.CLOTH) }
+    let bare = s.right == CLAWS
+
+    // Trunk.
+    g.on(HIPS)
+    g.paint(if bare { s.skin } else { s.legs }, if bare { empire.geo.SKIN } else { empire.geo.CLOTH })
+    g.lump(at.p(0.0 - 0.06, 0.95, 0.0), at.p(0.06, 0.95, 0.0), 0.128 * b, 0.128 * b, v(1.0, 1.0, 0.9), 0.08)
+    if !bare {
+        g.paint(0x1E1510, empire.geo.CLOTH)
+        g.lump(at.p(0.0, 1.03, 0.0), at.p(0.0, 1.05, 0.0), 0.15 * b, 0.15 * b, v(1.08, 0.5, 0.88), 0.02)
+        g.paint(0x9A7B42, empire.geo.METAL)
+        g.block(0.0, 1.0 * u, 0.142 * b, 0.075 * b, 0.07 * u, 0.03, 0.9)
+    }
+    g.on(CHEST)
+    if bare { g.paint(s.skin, empire.geo.SKIN) } else { g.paint(top, stuff) }
+    g.lump(at.p(0.0, 1.08, 0.0), at.p(0.0, 1.22, 0.0), 0.125 * b, 0.14 * b, v(1.1, 1.0, 0.84), 0.08)
+    g.lump(at.p(0.0 - 0.07, 1.33, 0.0), at.p(0.07, 1.33, 0.0), 0.155 * b, 0.155 * b, v(1.05, 1.0, 0.86), 0.09)
+    g.lump(at.p(0.0 - 0.14, 1.45, 0.0 - 0.02), at.p(0.14, 1.45, 0.0 - 0.02), 0.07 * b, 0.07 * b, v(1.0, 1.0, 1.0), 0.09)
+    if bare {
+        // Ribs and spine show through starved skin.
+        g.paint(s.skin, empire.geo.SKIN)
+        for i in 0..4 {
+            let y = 1.17 + i.to_f32() * 0.065
+            g.lump(at.p(0.02, y + 0.03, 0.12), at.p(0.14, y, 0.05), 0.021 * u, 0.018 * u, v(1.0, 1.0, 1.0), 0.012)
+            g.lump(at.p(0.0 - 0.02, y + 0.03, 0.12), at.p(0.0 - 0.14, y, 0.05), 0.021 * u, 0.018 * u, v(1.0, 1.0, 1.0), 0.012)
+            g.lump(at.p(0.0, y, 0.0 - 0.13), at.p(0.0, y + 0.03, 0.0 - 0.13), 0.022 * u, 0.02 * u, v(1.0, 1.0, 1.0), 0.02)
+        }
+    }
+    if mail || plated {
+        // Tabard over the armour, in the owner's colour.
+        g.on(HIPS)
+        g.paint(0xFFFFFF, empire.geo.BANNER)
+        g.quad_shaded(at.p(0.0 - 0.1, 0.62, 0.17), at.p(0.1, 0.62, 0.17), at.p(0.09, 1.02, 0.15), at.p(0.0 - 0.09, 1.02, 0.15), 0.75, 1.0)
+        g.on(CHEST)
+        if mail {
+            g.quad_shaded(at.p(0.0 - 0.09, 1.06, 0.145), at.p(0.09, 1.06, 0.145), at.p(0.1, 1.42, 0.13), at.p(0.0 - 0.1, 1.42, 0.13), 0.9, 1.0)
+        }
+        g.on(HIPS)
+        g.paint(s.steel, empire.geo.METAL)
+        for i in 0..7 {
+            let a = (i.to_f32() - 3.0) * 0.52 + empire.geo.PI
+            let r = 0.165 * b
+            g.lump(v(a.sin() * r, 0.98 * u, a.cos() * r), v(a.sin() * r * 1.18, 0.8 * u, a.cos() * r * 1.18), 0.045 * b, 0.05 * b, v(1.0, 1.0, 1.0), 0.015)
+        }
+    } else if !bare && !s.robe {
+        // Tunic skirt, and a sash of the owner's colour.
+        g.on(HIPS)
+        g.paint(s.cloth, empire.geo.CLOTH)
+        g.lump(at.p(0.0, 0.98, 0.0), at.p(0.0, 0.74, 0.0), 0.14 * b, 0.19 * b, v(1.1, 1.0, 0.9), 0.05)
+        g.paint(s.cloth, empire.geo.BANNER)
+        g.lump(at.p(0.0, 1.0, 0.0), at.p(0.0, 1.03, 0.0), 0.158 * b, 0.155 * b, v(1.07, 0.55, 0.9), 0.02)
+    }
+
+    // Arms, the right one at -x.
+    for side in 0..2 {
+        let sx: f32 = if side == 0 { 1.0 } else { 0.0 - 1.0 }
+        g.on(if side == 0 { L_ARM } else { R_ARM })
+        if bare { g.paint(s.skin, empire.geo.SKIN) } else { g.paint(if plated { s.steel } else { s.cloth }, stuff) }
+        g.lump(shoulder.side(sx), elbow.side(sx), 0.068 * b, 0.05 * b, v(1.0, 1.0, 1.0), 0.05)
+        if plated {
+            g.lump(shoulder.add(v(0.03 * b, 0.03 * u, 0.0)).side(sx), shoulder.add(v(0.06 * b, 0.0 - 0.05 * u, 0.0)).side(sx), 0.105 * b, 0.098 * b, v(1.0, 0.85, 1.1), 0.012)
+            g.lump(shoulder.add(v(0.065 * b, 0.0 - 0.09 * u, 0.0)).side(sx), shoulder.add(v(0.07 * b, 0.0 - 0.1 * u, 0.0)).side(sx), 0.085 * b, 0.085 * b, v(1.0, 0.7, 1.1), 0.01)
+            g.ball(elbow.side(sx), 0.062 * b)
+        }
+        if mail { g.paint(s.steel, empire.geo.METAL); g.lump(shoulder.side(sx), shoulder.add(v(0.03 * b, 0.0 - 0.07 * u, 0.0)).side(sx), 0.085 * b, 0.075 * b, v(1.0, 0.9, 1.05), 0.012) }
+        g.on(if side == 0 { L_HAND } else { R_HAND })
+        if plated { g.paint(s.steel, empire.geo.METAL) } else if bare || s.plate == 0 { g.paint(s.skin, empire.geo.SKIN) } else { g.paint(0x3A2A1C, empire.geo.CLOTH) }
+        g.lump(elbow.side(sx), hand.side(sx), 0.05 * b, 0.038 * b, v(1.0, 1.0, 1.0), 0.03)
+        if plated { g.lump(elbow.mix(hand, 0.45).side(sx), elbow.mix(hand, 0.85).side(sx), 0.058 * b, 0.05 * b, v(1.0, 1.0, 1.0), 0.01) }
+        if !plated && s.robe { g.paint(s.cloth, empire.geo.CLOTH); g.lump(elbow.side(sx), elbow.mix(hand, 0.8).side(sx), 0.055 * b, 0.1 * b, v(1.0, 1.0, 1.0), 0.02); g.paint(s.skin, empire.geo.SKIN) }
+        g.lump(hand.side(sx), hand.add(v(0.0, 0.0 - 0.05 * u, 0.015 * u)).side(sx), 0.043 * b, 0.036 * b, v(0.8, 1.0, 1.1), 0.025)
+        if bare {
+            g.paint(0x2A241E, empire.geo.SKIN)
+            for i in 0..4 {
+                let z = (i.to_f32() - 1.5) * 0.032 * u
+                let root = hand.add(v(0.0, 0.0 - 0.07 * u, 0.02 * u + z)).side(sx)
+                g.bar(root, root.add(v(0.0 - 0.03 * sx * u, 0.0 - 0.17 * u, 0.05 * u + z * 0.6)), 0.016 * u, 0.002, 5)
+            }
+        }
+        // Legs.
+        g.on(if side == 0 { L_LEG } else { R_LEG })
+        if s.robe {
+            g.paint(s.cloth, empire.geo.CLOTH)
+            g.lump(at.p(0.03, 0.98, 0.0).side(sx), at.p(0.1, 0.12, 0.0 - 0.02).side(sx), 0.12 * b, 0.23 * b, v(1.0, 1.0, 1.0), 0.14)
+            g.paint(s.cloth, empire.geo.BANNER)
+            g.lump(at.p(0.105, 0.1, 0.0 - 0.02).side(sx), at.p(0.105, 0.09, 0.0 - 0.02).side(sx), 0.236 * b, 0.24 * b, v(1.0, 0.3, 1.0), 0.05)
+        } else {
+            if bare { g.paint(s.skin, empire.geo.SKIN) } else if plated { g.paint(s.steel, empire.geo.METAL) } else { g.paint(s.legs, empire.geo.CLOTH) }
+            g.lump(hip.side(sx), knee.side(sx), 0.092 * b, 0.06 * b, v(1.0, 1.0, 1.0), 0.05)
+            g.on(if side == 0 { L_SHIN } else { R_SHIN })
+            if plated { g.ball(knee.add(v(0.0, 0.0, 0.02 * u)).side(sx), 0.07 * b) }
+            if !bare && !plated { g.paint(0x2C2018, empire.geo.CLOTH) }
+            g.lump(knee.side(sx), knee.mix(foot, 0.35).add(v(0.0, 0.0, 0.0 - 0.02 * u)).side(sx), 0.06 * b, 0.064 * b, v(1.0, 1.0, 1.0), 0.03)
+            g.lump(knee.mix(foot, 0.35).add(v(0.0, 0.0, 0.0 - 0.02 * u)).side(sx), foot.side(sx), 0.064 * b, 0.045 * b, v(1.0, 1.0, 1.0), 0.03)
+            g.lump(foot.add(v(0.0, 0.0 - 0.03 * u, 0.0)).side(sx), foot.add(v(0.01, 0.0 - 0.04 * u, 0.15 * u)).side(sx), 0.05 * b, 0.04 * b, v(1.0, 0.9, 1.0), 0.03)
+        }
+    }
+    head(mut g, s, u, b)
+
+    if s.cape {
+        g.on(CHEST)
+        g.other = CAPE.to_f32()
+        for i in 0..6 {
+            for j in 0..6 {
+                g.paint(s.lining, empire.geo.CLOTH)
+                g.pull = std.f32.max(0.01, j.to_f32() / 6.0)
+                if j == 5 { g.paint(0xFFFFFF, empire.geo.BANNER) }
+                g.quad_shaded(cape_at(i, j + 1, b, u), cape_at(i + 1, j + 1, b, u), cape_at(i + 1, j, b, u), cape_at(i, j, b, u), 0.75, 0.9)
+            }
+        }
+        g.pull = 0.0
+    }
+    if s.wings { bat_wings(mut g, u) }
+    hold(mut g, s, v(0.0 - hand.x, hand.y - 0.04 * u, hand.z), v(hand.x, hand.y - 0.04 * u, hand.z), u)
+    if s.wings { for i in 0..g.blobs.len() { if g.blobs[i].mat == empire.geo.SKIN { g.blobs[i].mat = empire.geo.ROCK } } }
+    g.sculpt(0.026 * u)
+
+    let grip = if s.right == BOW { hand } else { hand.side(0.0 - 1.0) }
+    let rig = skeleton(.Biped, [v(0.0, 0.95 * u, 0.0), v(0.0, 1.1 * u, 0.0), v(0.0, 1.52 * u, 0.0), shoulder, elbow, shoulder.side(0.0 - 1.0), elbow.side(0.0 - 1.0), hip, knee, hip.side(0.0 - 1.0), knee.side(0.0 - 1.0), v(0.0, 1.45 * u, 0.0 - 0.14 * u), grip.add(v(0.0, 0.0 - 0.04 * u, 0.0)), v(0.08 * u, 1.38 * u, 0.0 - 0.12 * u), v(0.0 - 0.08 * u, 1.38 * u, 0.0 - 0.12 * u)],
+        [0, 0, 1, 1, 3, 1, 5, 0, 7, 0, 9, 1, if s.right == BOW { 4 } else { 6 }, 1, 1])
+    rig.holds = s.right
+    rig.hunch = s.hunch
+    rig.height = s.h
+    rig.winged = s.wings
+    rig
+}
+
+priv fn head(mut g: empire.geo.Mesh, s: Folk, u: f32, b: f32) {
+    let k = u * (0.6 + 0.4 * s.bulk)
+    let at = Frame { x: k, y: k, z: k, up: 1.52 * (u - k) }
+    g.on(HEAD)
+    g.paint(s.skin, empire.geo.SKIN)
+    g.lump(at.p(0.0, 1.46, 0.0), at.p(0.0, 1.58, 0.01), 0.062 * k, 0.055 * k, v(1.0, 1.0, 1.0), 0.05)
+    g.lump(at.p(0.0, 1.68, 0.0 - 0.01), at.p(0.0, 1.66, 0.02), 0.112 * k, 0.1 * k, v(0.88, 1.05, 1.0), 0.05)
+    g.lump(at.p(0.0, 1.6, 0.05), at.p(0.0, 1.575, 0.065), 0.066 * k, 0.045 * k, v(0.95, 1.0, 1.0), 0.05)
+    g.lump(at.p(0.0, 1.655, 0.108), at.p(0.0, 1.622, 0.128), 0.014 * k, 0.02 * k, v(0.8, 1.0, 1.0), 0.02)
+    g.lump(at.p(0.0 - 0.045, 1.685, 0.09), at.p(0.045, 1.685, 0.09), 0.022 * k, 0.022 * k, v(1.0, 0.8, 1.0), 0.03)
+    if s.eyes != 0 {
+        g.paint(s.eyes, empire.geo.GLOW)
+        for x in [0.0 - 0.036f32, 0.036] { g.ball(at.p(x, 1.657, 0.1), 0.019 * k) }
+    }
+    if s.ears {
+        g.paint(s.skin, empire.geo.SKIN)
+        for x in [0.0 - 1.0f32, 1.0] { g.bar(at.p(0.088 * x, 1.65, 0.0), at.p(0.15 * x, 1.75, 0.0 - 0.07), 0.026 * k, 0.003, 5) }
+    }
+    if s.beard {
+        g.paint(s.hair, empire.geo.FUR)
+        g.lump(at.p(0.0, 1.57, 0.09), at.p(0.0, 1.32, 0.15), 0.085 * k, 0.05 * k, v(1.0, 1.0, 0.75), 0.04)
+        for x in [0.0 - 1.0f32, 1.0] { g.lump(at.p(0.05 * x, 1.6, 0.09), at.p(0.075 * x, 1.42, 0.14), 0.045 * k, 0.03 * k, v(1.0, 1.0, 0.8), 0.03) }
+    }
+    match s.hat {
+        .Bald => {}
+        .Hair => {
+            g.paint(s.hair, empire.geo.FUR)
+            g.lump(at.p(0.0, 1.72, 0.0 - 0.025), at.p(0.0, 1.62, 0.0 - 0.055), 0.112 * k, 0.09 * k, v(0.98, 1.0, 1.0), 0.02)
+        }
+        .Long | .Crown => {
+            g.paint(s.hair, empire.geo.FUR)
+            g.lump(at.p(0.0, 1.72, 0.0 - 0.025), at.p(0.0, 1.6, 0.0 - 0.06), 0.114 * k, 0.1 * k, v(0.98, 1.0, 1.0), 0.02)
+            g.lump(at.p(0.0, 1.62, 0.0 - 0.08), at.p(0.0, 1.28, 0.0 - 0.16), 0.095 * k, 0.05 * k, v(1.15, 1.0, 0.6), 0.05)
+            for x in [0.0 - 1.0f32, 1.0] { g.lump(at.p(0.085 * x, 1.7, 0.02), at.p(0.115 * x, 1.4, 0.05), 0.035 * k, 0.018 * k, v(1.0, 1.0, 1.0), 0.03) }
+            if s.hat is .Crown {
+                g.paint(0xB08A3C, empire.geo.METAL)
+                for i in 0..9 {
+                    let a = i.to_f32() * 0.698
+                    let r: f32 = 0.115
+                    let foot = at.p(a.sin() * r * 0.92, 1.735, a.cos() * r)
+                    g.bar(foot, at.p(a.sin() * r * 1.12, if i % 2 == 0 { 1.88 } else { 1.82 }, a.cos() * r * 1.2), 0.02 * k, 0.002, 4)
+                    let next = a + 0.698
+                    g.bar(foot, at.p(next.sin() * r * 0.92, 1.735, next.cos() * r), 0.018 * k, 0.018 * k, 5)
+                }
+                g.paint(0xFF2010, empire.geo.GEM)
+                g.block(0.0, at.p(0.0, 1.745, 0.0).y, at.p(0.0, 0.0, 0.13).z, 0.035 * k, 0.045 * k, 0.03 * k, 0.6)
+            }
+        }
+        .Hood => {
+            g.paint(s.cloth, empire.geo.CLOTH)
+            g.lump(at.p(0.0, 1.73, 0.0 - 0.03), at.p(0.0, 1.6, 0.0 - 0.06), 0.13 * k, 0.12 * k, v(1.0, 1.0, 1.0), 0.02)
+            for x in [0.0 - 1.0f32, 1.0] { g.lump(at.p(0.075 * x, 1.76, 0.05), at.p(0.09 * x, 1.52, 0.03), 0.045 * k, 0.055 * k, v(1.0, 1.0, 1.0), 0.05) }
+            g.lump(at.p(0.0, 1.8, 0.0 - 0.03), at.p(0.0, 1.76, 0.07), 0.055 * k, 0.05 * k, v(1.3, 1.0, 1.0), 0.05)
+            g.lump(at.p(0.0, 1.5, 0.0), at.p(0.0, 1.46, 0.0), 0.14 * k, 0.17 * k, v(1.1, 0.6, 0.9), 0.05)
+        }
+        .Helm | .Horned => {
+            g.paint(s.steel, empire.geo.METAL)
+            g.lump(at.p(0.0, 1.735, 0.0 - 0.01), at.p(0.0, 1.7, 0.0 - 0.015), 0.123 * k, 0.127 * k, v(0.95, 0.95, 1.05), 0.008)
+            g.lump(at.p(0.0, 1.62, 0.0 - 0.07), at.p(0.0, 1.55, 0.0 - 0.09), 0.09 * k, 0.09 * k, v(1.15, 1.0, 0.8), 0.02)
+            g.bar(at.p(0.0, 1.75, 0.122), at.p(0.0, 1.62, 0.142), 0.016 * k, 0.012 * k, 4)
+            g.bar(at.p(0.0, 1.85, 0.0), at.p(0.0, 1.9, 0.0), 0.025 * k, 0.004, 5)
+            if s.hat is .Horned {
+                g.paint(0xCFC2A2, empire.geo.SKIN)
+                for x in [0.0 - 1.0f32, 1.0] {
+                    g.bar(at.p(0.1 * x, 1.75, 0.0), at.p(0.2 * x, 1.79, 0.02), 0.034 * k, 0.027 * k, 7)
+                    g.bar(at.p(0.2 * x, 1.79, 0.02), at.p(0.25 * x, 1.92, 0.04), 0.027 * k, 0.002, 7)
+                }
+            }
+        }
+        .Great => {
+            g.paint(s.steel, empire.geo.METAL)
+            g.lump(at.p(0.0, 1.74, 0.0), at.p(0.0, 1.6, 0.0), 0.132 * k, 0.128 * k, v(0.94, 1.0, 1.04), 0.008)
+            g.lump(at.p(0.0, 1.62, 0.09), at.p(0.0, 1.57, 0.08), 0.075 * k, 0.06 * k, v(0.8, 1.0, 1.0), 0.02)
+            g.paint(s.eyes, empire.geo.GLOW)
+            g.block(0.0 - 0.045 * k, at.p(0.0, 1.664, 0.0).y, 0.135 * k, 0.05 * k, 0.018 * k, 0.02 * k, 1.0)
+            g.block(0.045 * k, at.p(0.0, 1.664, 0.0).y, 0.135 * k, 0.05 * k, 0.018 * k, 0.02 * k, 1.0)
+            g.paint(s.steel, empire.geo.METAL)
+            for x in [0.0 - 1.0f32, 1.0] {
+                g.bar(at.p(0.09 * x, 1.78, 0.0), at.p(0.19 * x, 1.92, 0.0 - 0.02), 0.032 * k, 0.018 * k, 6)
+                g.bar(at.p(0.19 * x, 1.92, 0.0 - 0.02), at.p(0.17 * x, 2.05, 0.02), 0.018 * k, 0.002, 6)
+            }
+        }
+    }
+}
+
+/// A tapering blade with a ridge, from `a` toward `b`; `w` is half its width along `side`.
+priv fn blade(mut g: empire.geo.Mesh, a: empire.geo.V3, b: empire.geo.V3, side: empire.geo.V3, w: f32) {
+    let d = b.sub(a).unit()
+    let n = d.cross(side).unit().scale(w * 0.28)
+    let tip = b
+    let near = a.mix(b, 0.86)
+    for s in [1.0f32, 0.0 - 1.0] {
+        let r0 = a.add(n.scale(s))
+        let r1 = near.add(n.scale(s * 0.8))
+        g.quad(a.add(side.scale(w)), near.add(side.scale(w * 0.8)), r1, r0)
+        g.quad(a.sub(side.scale(w)), near.sub(side.scale(w * 0.8)), r1, r0)
+        g.tri(near.add(side.scale(w * 0.8)), tip, r1)
+        g.tri(near.sub(side.scale(w * 0.8)), tip, r1)
+    }
+}
+
+priv fn sword(mut g: empire.geo.Mesh, p: empire.geo.V3, long: f32, wide: f32, steel: u32) {
+    let up = v(0.0, 1.0, 0.0)
+    g.paint(0x2A1A10, empire.geo.CLOTH)
+    g.bar(p.add(v(0.0, 0.0, 0.0 - 0.14)), p.add(v(0.0, 0.0, 0.08)), 0.018, 0.018, 6)
+    g.paint(0xA08040, empire.geo.METAL)
+    g.bar(p.add(v(0.0, 0.0 - wide * 2.6, 0.08)), p.add(v(0.0, wide * 2.6, 0.08)), 0.02, 0.02, 5)
+    g.bar(p.add(v(0.0, 0.0, 0.0 - 0.14)), p.add(v(0.0, 0.0, 0.0 - 0.19)), 0.03, 0.022, 6)
+    g.paint(steel, empire.geo.METAL)
+    blade(mut g, p.add(v(0.0, 0.0, 0.09)), p.add(v(0.0, 0.0, long)), up, wide)
+}
+
+priv fn axe(mut g: empire.geo.Mesh, p: empire.geo.V3, long: f32, size: f32, steel: u32, both: bool) {
+    g.paint(0x4A3018, empire.geo.WOOD)
+    g.bar(p.add(v(0.0, 0.0, 0.0 - long * 0.3)), p.add(v(0.0, 0.0, long)), 0.022, 0.022, 6)
+    g.paint(steel, empire.geo.METAL)
+    let c = p.add(v(0.0, 0.0, long * 0.86))
+    for s in [1.0f32, 0.0 - 1.0] {
+        if s < 0.0 && !both { continue }
+        for t in [0.022f32, 0.0 - 0.022] {
+            g.quad(c.add(v(t, 0.0, 0.0 - size * 0.25)), c.add(v(t, 0.0, size * 0.25)), c.add(v(0.0, size * s, size * 0.62)), c.add(v(0.0, size * 0.9 * s, 0.0 - size * 0.5)))
+            g.tri(c.add(v(0.0, size * s, size * 0.62)), c.add(v(0.0, size * 1.15 * s, 0.04)), c.add(v(0.0, size * 0.9 * s, 0.0 - size * 0.5)))
+        }
+    }
+}
+
+priv fn hold(mut g: empire.geo.Mesh, s: Folk, right: empire.geo.V3, left: empire.geo.V3, u: f32) {
+    g.on(ARMS)
+    let p = right
+    let dark = s.eyes != 0
+    match s.right {
+        SWORD => sword(mut g, p, if dark { 1.15 * u } else { 0.95 }, if dark { 0.055 } else { 0.04 }, if dark { 0x7A1218 } else { 0xB4B8C0 })
+        GREATSWORD => sword(mut g, p, 1.5, 0.075, 0x6A5A60)
+        TWIN => {
+            sword(mut g, p, 0.95, 0.035, 0xC8C2A0)
+            g.on(L_HAND)
+            sword(mut g, left, 0.85, 0.035, 0xC8C2A0)
+        }
+        AXE => axe(mut g, p, 0.72, 0.2, 0xA0A2A8, false)
+        PICK => {
+            g.paint(0x5A4024, empire.geo.WOOD)
+            g.bar(p.add(v(0.0, 0.0, 0.0 - 0.2)), p.add(v(0.0, 0.0, 0.62)), 0.02, 0.022, 6)
+            g.paint(0x6A6A6E, empire.geo.METAL)
+            let c = p.add(v(0.0, 0.0, 0.6))
+            g.bar(c, c.add(v(0.0, 0.24, 0.0 - 0.07)), 0.032, 0.004, 5)
+            g.bar(c, c.add(v(0.0, 0.0 - 0.22, 0.0 - 0.05)), 0.032, 0.012, 5)
+        }
+        STAFF => {
+            g.paint(0x2A1A16, empire.geo.WOOD)
+            g.bar(p.add(v(0.0, 0.0 - 0.85 * u, 0.0)), p.add(v(0.0, 0.85 * u, 0.0)), 0.02, 0.024, 6)
+            g.paint(0x8A6A34, empire.geo.METAL)
+            let top = p.add(v(0.0, 0.85 * u, 0.0))
+            for i in 0..4 {
+                let a = i.to_f32() * 1.571
+                let bulge = top.add(v(a.sin() * 0.1, 0.1, a.cos() * 0.1))
+                g.bar(top, bulge, 0.016, 0.014, 5)
+                g.bar(bulge, top.add(v(a.sin() * 0.03, 0.27, a.cos() * 0.03)), 0.014, 0.003, 5)
+            }
+            g.paint(0xFF1810, empire.geo.GLOW)
+            g.bar(top.add(v(0.0, 0.02, 0.0)), top.add(v(0.0, 0.1, 0.0)), 0.01, 0.055, 6)
+            g.bar(top.add(v(0.0, 0.1, 0.0)), top.add(v(0.0, 0.2, 0.0)), 0.055, 0.004, 6)
+        }
+        BOW => {
+            // Held flat at rest, so raising the arm stands it upright.
+            g.paint(0x5A3A1C, empire.geo.WOOD)
+            let q = left
+            let last = q.add(v(0.0, 0.16, 0.0 - 0.72 * u))
+            for i in 0..8 {
+                let t = (i + 1).to_f32() / 4.0 - 1.0
+                let next = q.add(v(0.0, 0.18 * t * t - 0.02, t * 0.72 * u))
+                g.bar(last, next, 0.022 - 0.01 * t.abs(), 0.022 - 0.01 * t.abs(), 5)
+                last = next
+            }
+            g.paint(0xC8C0A8, empire.geo.CLOTH)
+            g.bar(q.add(v(0.0, 0.16, 0.0 - 0.72 * u)), q.add(v(0.0, 0.16, 0.72 * u)), 0.005, 0.005, 3)
+            // Quiver.
+            g.on(CHEST)
+            g.paint(0x4A2E18, empire.geo.CLOTH)
+            g.bar(v(0.1 * u, 1.05 * u, 0.0 - 0.2 * u), v(0.0 - 0.1 * u, 1.5 * u, 0.0 - 0.2 * u), 0.05, 0.06, 7)
+            g.paint(0xB8B0A0, empire.geo.CLOTH)
+            for i in 0..4 { let o = i.to_f32() * 0.02 - 0.03; g.bar(v(0.0 - 0.1 * u + o, 1.48 * u, 0.0 - 0.2 * u + o), v(0.0 - 0.15 * u + o, 1.64 * u, 0.0 - 0.2 * u - o), 0.012, 0.014, 4) }
+        }
+        CROSSBOW => {
+            g.paint(0x3A2818, empire.geo.WOOD)
+            g.bar(p.add(v(0.0, 0.24, 0.0 - 0.04)), p.add(v(0.0, 0.0 - 0.46, 0.05)), 0.035, 0.026, 6)
+            g.paint(0x6A666A, empire.geo.METAL)
+            let c = p.add(v(0.0, 0.0 - 0.42, 0.05))
+            for x in [0.0 - 1.0f32, 1.0] {
+                g.bar(c, c.add(v(0.2 * x, 0.03, 0.0)), 0.022, 0.017, 5)
+                g.bar(c.add(v(0.2 * x, 0.03, 0.0)), c.add(v(0.34 * x, 0.14, 0.0)), 0.017, 0.007, 5)
+                g.bar(c.add(v(0.34 * x, 0.14, 0.0)), p.add(v(0.0, 0.0 - 0.02, 0.06)), 0.005, 0.005, 3)
+            }
+        }
+        _ => {}
+    }
+    if s.shield > 0 {
+        g.on(L_HAND)
+        let c = left.add(v(0.075, 0.1, 0.0))
+        // Rounded top, pointed foot for the kite; a plain disc otherwise.
+        let n: u64 = 18
+        for i in 0..n {
+            g.paint(0xFFFFFF, empire.geo.BANNER)
+            g.tri(rim(c, i, n, s.shield == 2), rim(c, i + 1, n, s.shield == 2), c.add(v(0.06, 0.0, 0.0)))
+            g.paint(0x3A2A1A, empire.geo.WOOD)
+            g.tri(rim(c, i, n, s.shield == 2), rim(c, i + 1, n, s.shield == 2), c.add(v(0.0 - 0.01, 0.0, 0.0)))
+            g.paint(s.steel, empire.geo.METAL)
+            g.bar(rim(c, i, n, s.shield == 2), rim(c, i + 1, n, s.shield == 2), 0.02, 0.02, 5)
+        }
+        g.bar(c.add(v(0.04, 0.0, 0.0)), c.add(v(0.11, 0.0, 0.0)), 0.07, 0.03, 9)
+    }
+}
+
+/// Ribbed wings for a creature `u` times a man's size.
+priv fn bat_wings(mut g: empire.geo.Mesh, u: f32) {
+    for side in 0..2 {
+        let sx: f32 = if side == 0 { 1.0 } else { 0.0 - 1.0 }
+        g.on(if side == 0 { L_WING } else { R_WING })
+        let at = Frame { x: sx * u, y: u, z: u, up: 0.0 }
+        let root = at.p(0.08, 1.38, 0.0 - 0.12)
+        let wrist = at.p(0.75, 1.95, 0.0 - 0.3)
+        let tips = [at.p(1.75, 1.7, 0.0 - 0.45), at.p(1.5, 1.1, 0.0 - 0.45), at.p(1.0, 0.75, 0.0 - 0.4), at.p(0.12, 0.9, 0.0 - 0.15)]
+        g.paint(0x4A474A, empire.geo.SKIN)
+        g.bar(root, wrist, 0.05 * u, 0.035 * u, 7)
+        for i in 0..3 { g.bar(wrist, tips[i], 0.026 * u, 0.006, 5) }
+        g.bar(wrist, wrist.add(at.p(0.05, 0.16, 0.05)), 0.025 * u, 0.002, 5)
+        g.paint(0x3A2A2C, empire.geo.SKIN)
+        for i in 0..3 {
+            let sag = tips[i].mix(tips[i + 1], 0.5).mix(wrist, 0.28)
+            g.tri(wrist, tips[i], sag)
+            g.tri(wrist, sag, tips[i + 1])
+        }
+        g.tri(wrist, tips[3], root)
+    }
+}
+
+/// A knight and his horse. The horse is bone 0 and 13 to 18; the man rides on bone 1.
+priv fn rider(mut g: empire.geo.Mesh) -> Rig {
+    let man = empire.geo.Mesh.new()
+    let s = Folk { h: 1.85, bulk: 1.08, cloth: 0x3A4664, steel: 0xA8ABB2, plate: 2, hat: .Helm, right: SWORD, shield: 2, cape: true, lining: 0x24304A }
+    let rig = folk(mut man, s)
+    // Seat him: bend the legs forward and lift him onto the saddle.
+    let lift: f32 = 0.62
+    for i in 0..man.count() {
+        let o = i * empire.geo.STRIDE
+        let bone = man.verts[o + 11].to_u32()
+        if bone >= 7 && bone <= 10 {
+            let p = v(man.verts[o], man.verts[o + 1], man.verts[o + 2])
+            let sx: f32 = if p.x > 0.0 { 1.0 } else { 0.0 - 1.0 }
+            let hip = v(0.1 * sx, 0.96, 0.0)
+            let m = empire.geo.shift(hip).times(empire.geo.turn(v(0.0 - 1.0, 0.0, 0.42 * sx))).times(empire.geo.shift(hip.scale(0.0 - 1.0)))
+            let q = m.apply(p)
+            if bone == 8 || bone == 10 {
+                let knee = m.apply(v(0.13 * sx, 0.52, 0.03))
+                let bend = empire.geo.shift(knee).times(empire.geo.turn(v(1.1, 0.0, 0.0 - 0.36 * sx))).times(empire.geo.shift(knee.scale(0.0 - 1.0)))
+                q = bend.apply(q)
+            }
+            man.verts[o] = q.x
+            man.verts[o + 1] = q.y
+            man.verts[o + 2] = q.z
+        }
+        if bone == 0 || (bone >= 7 && bone <= 10) { man.verts[o + 11] = 19.0; man.verts[o + 12] = 19.0; man.verts[o + 13] = 0.0 }
+        man.verts[o + 1] += lift
+    }
+    horse(mut g)
+    let base = g.count().to_u32()
+    for x in man.verts { g.verts.push(x) }
+    for i in man.ids { g.ids.push(i + base) }
+    let points: Vec<empire.geo.V3> = []
+    for p in rig.pivots { points.push(p.add(v(0.0, lift, 0.0))) }
+    let made = skeleton(.Rider, points, rig.parents)
+    made.pivots[0] = v(0.0, 1.2, 0.0)
+    made.parents[1] = 19
+    made.pivots[19] = v(0.0, 1.5, 0.0)
+    let legs: [(u64, u32, empire.geo.V3); 8] = [(7, 0, v(0.17, 1.15, 0.6)), (8, 7, v(0.17, 0.62, 0.62)), (9, 0, v(0.0 - 0.17, 1.15, 0.6)), (10, 9, v(0.0 - 0.17, 0.62, 0.62)), (15, 0, v(0.18, 1.2, 0.0 - 0.6)), (16, 15, v(0.18, 0.62, 0.0 - 0.72)), (17, 0, v(0.0 - 0.18, 1.2, 0.0 - 0.6)), (18, 17, v(0.0 - 0.18, 0.62, 0.0 - 0.72))]
+    for l in legs { made.pivots[l.0] = l.2; made.parents[l.0] = l.1 }
+    made.pivots[13] = v(0.0, 1.38, 0.7)
+    made.parents[13] = 0
+    made.pivots[14] = v(0.0, 1.45, 0.0 - 0.85)
+    made.parents[14] = 0
+    made.holds = SWORD
+    made.height = 2.5
+    made
+}
+
+priv fn horse(mut g: empire.geo.Mesh) {
+    let one = v(1.0, 1.0, 1.0)
+    let hide: u32 = 0x4A3020
+    g.on(HIPS)
+    g.paint(hide, empire.geo.FUR)
+    g.lump(v(0.0, 1.22, 0.42), v(0.0, 1.22, 0.0 - 0.45), 0.31, 0.3, v(0.9, 1.0, 1.0), 0.12)
+    g.lump(v(0.0, 1.25, 0.0 - 0.55), v(0.0, 1.28, 0.0 - 0.62), 0.32, 0.29, v(0.95, 1.0, 1.0), 0.12)
+    g.lump(v(0.0, 1.2, 0.58), v(0.0, 1.25, 0.62), 0.28, 0.27, one, 0.12)
+    // Caparison and saddle.
+    g.paint(0xFFFFFF, empire.geo.BANNER)
+    for sx in [1.0f32, 0.0 - 1.0] {
+        for i in 0..6 {
+            let z0 = 0.62 - i.to_f32() * 0.25
+            let z1 = z0 - 0.25
+            g.quad_shaded(v(0.47 * sx, 0.82 + (i % 2).to_f32() * 0.07, z0), v(0.47 * sx, 0.82 + ((i + 1) % 2).to_f32() * 0.07, z1), v(0.33 * sx, 1.42, z1), v(0.33 * sx, 1.42, z0), 0.7, 1.0)
+        }
+    }
+    g.paint(0x3A2012, empire.geo.CLOTH)
+    g.lump(v(0.0, 1.5, 0.2), v(0.0, 1.5, 0.0 - 0.25), 0.16, 0.17, v(1.3, 0.6, 1.0), 0.03)
+    g.paint(hide, empire.geo.FUR)
+    g.on(13)
+    g.lump(v(0.0, 1.38, 0.68), v(0.0, 1.95, 1.02), 0.22, 0.115, v(0.75, 1.0, 1.0), 0.12)
+    g.lump(v(0.0, 2.0, 1.02), v(0.0, 1.76, 1.42), 0.125, 0.07, v(0.85, 1.0, 1.0), 0.06)
+    g.paint(0xA8ABB2, empire.geo.METAL)
+    g.lump(v(0.0, 2.06, 1.1), v(0.0, 1.86, 1.4), 0.085, 0.045, v(0.8, 1.0, 1.0), 0.01)
+    g.paint(0x16100C, empire.geo.FUR)
+    g.lump(v(0.0, 2.08, 0.93), v(0.0, 1.55, 0.58), 0.055, 0.07, v(0.5, 1.0, 1.0), 0.04)
+    for sx in [1.0f32, 0.0 - 1.0] { g.bar(v(0.05 * sx, 2.1, 1.0), v(0.07 * sx, 2.24, 1.02), 0.035, 0.004, 5) }
+    g.on(14)
+    g.lump(v(0.0, 1.45, 0.0 - 0.86), v(0.0, 1.2, 0.0 - 1.08), 0.05, 0.09, one, 0.05)
+    g.lump(v(0.0, 1.2, 0.0 - 1.08), v(0.0, 0.7, 0.0 - 1.1), 0.09, 0.03, one, 0.05)
+    let legs: [(u32, f32, f32, f32); 4] = [(7, 0.17, 0.6, 0.0), (9, 0.0 - 0.17, 0.6, 0.0), (15, 0.18, 0.0 - 0.6, 0.0 - 0.12), (17, 0.0 - 0.18, 0.0 - 0.6, 0.0 - 0.12)]
+    for l in legs {
+        g.on(l.0)
+        g.paint(hide, empire.geo.FUR)
+        g.lump(v(l.1, 1.12, l.2), v(l.1, 0.62, l.2 + l.3), 0.135, 0.068, one, 0.06)
+        g.on(l.0 + 1)
+        g.lump(v(l.1, 0.62, l.2 + l.3), v(l.1, 0.16, l.2), 0.066, 0.045, one, 0.03)
+        g.paint(0x18120E, empire.geo.SKIN)
+        g.lump(v(l.1, 0.09, l.2 + 0.01), v(l.1, 0.05, l.2 + 0.04), 0.06, 0.07, v(1.0, 0.8, 1.0), 0.02)
+    }
+    g.sculpt(0.04)
+}
+
+/// The shared skeleton of the three hulking bipeds, `u` times a man's size.
+priv fn hulk(u: f32, wide: f32, hunch: f32, holds: u64, points: [empire.geo.V3; 8]) -> Rig {
+    let (hips, neck, shoulder, elbow, hand, hip, knee, _) = (points[0], points[1], points[2], points[3], points[4], points[5], points[6], points[7])
+    let rig = skeleton(.Biped, [hips, hips.add(v(0.0, 0.15 * u, 0.0)), neck, shoulder, elbow, shoulder.side(0.0 - 1.0), elbow.side(0.0 - 1.0), hip, knee, hip.side(0.0 - 1.0), knee.side(0.0 - 1.0), neck, hand.side(0.0 - 1.0)], [0, 0, 1, 1, 3, 1, 5, 0, 7, 0, 9, 1, 6])
+    rig.holds = holds
+    rig.hunch = hunch
+    rig.height = 1.8 * u * wide
+    rig
+}
+
+priv fn werewolf(mut g: empire.geo.Mesh) -> Rig {
+    let one = v(1.0, 1.0, 1.0)
+    let pelt: u32 = 0x3A332E
+    let pale: u32 = 0x5A5046
+    let shoulder = v(0.36, 1.78, 0.12)
+    let elbow = v(0.5, 1.32, 0.05)
+    let hand = v(0.52, 0.92, 0.28)
+    let hip = v(0.17, 1.1, 0.0 - 0.08)
+    let knee = v(0.23, 0.72, 0.2)
+    let hock = v(0.23, 0.36, 0.0 - 0.18)
+    g.on(HIPS)
+    g.paint(pelt, empire.geo.FUR)
+    g.lump(v(0.0 - 0.08, 1.12, 0.0 - 0.08), v(0.08, 1.12, 0.0 - 0.08), 0.18, 0.18, one, 0.1)
+    g.lump(v(0.0, 1.15, 0.0 - 0.24), v(0.0, 0.72, 0.0 - 0.52), 0.07, 0.09, one, 0.06)
+    g.on(CHEST)
+    g.lump(v(0.0, 1.22, 0.0 - 0.05), v(0.0, 1.5, 0.02), 0.18, 0.24, v(1.05, 1.0, 0.9), 0.1)
+    g.lump(v(0.0 - 0.14, 1.7, 0.08), v(0.14, 1.7, 0.08), 0.27, 0.27, v(1.0, 1.0, 0.95), 0.12)
+    g.paint(0x241F1C, empire.geo.FUR)
+    g.lump(v(0.0, 1.95, 0.02), v(0.0, 1.4, 0.0 - 0.2), 0.15, 0.09, v(1.3, 1.0, 1.0), 0.1)
+    g.paint(pale, empire.geo.FUR)
+    g.lump(v(0.0, 1.7, 0.27), v(0.0, 1.3, 0.12), 0.12, 0.09, v(1.2, 1.0, 0.8), 0.1)
+    for s in [1.0f32, 0.0 - 1.0] {
+        g.paint(pelt, empire.geo.FUR)
+        g.on(if s > 0.0 { L_ARM } else { R_ARM })
+        g.lump(shoulder.side(s), elbow.side(s), 0.16, 0.095, one, 0.09)
+        g.on(if s > 0.0 { L_HAND } else { R_HAND })
+        g.lump(elbow.side(s), hand.side(s), 0.105, 0.075, one, 0.05)
+        g.lump(hand.side(s), hand.add(v(0.0, 0.0 - 0.1, 0.05)).side(s), 0.08, 0.075, v(0.75, 1.0, 1.1), 0.04)
+        g.paint(0xB8AE98, empire.geo.SKIN)
+        for i in 0..4 {
+            let z = (i.to_f32() - 1.5) * 0.05
+            let root = hand.add(v(0.0, 0.0 - 0.15, 0.06 + z)).side(s)
+            g.bar(root, root.add(v(0.0 - 0.04 * s, 0.0 - 0.2, 0.09)), 0.02, 0.002, 5)
+        }
+        g.paint(pelt, empire.geo.FUR)
+        g.on(if s > 0.0 { L_LEG } else { R_LEG })
+        g.lump(hip.side(s), knee.side(s), 0.165, 0.1, one, 0.08)
+        g.on(if s > 0.0 { L_SHIN } else { R_SHIN })
+        g.lump(knee.side(s), hock.side(s), 0.1, 0.055, one, 0.05)
+        g.lump(hock.side(s), v(0.23, 0.08, 0.0).side(s), 0.055, 0.05, one, 0.04)
+        g.lump(v(0.23, 0.06, 0.0).side(s), v(0.24, 0.05, 0.17).side(s), 0.07, 0.06, v(1.1, 0.8, 1.0), 0.04)
+    }
+    g.on(HEAD)
+    g.paint(pelt, empire.geo.FUR)
+    g.lump(v(0.0, 1.86, 0.16), v(0.0, 2.02, 0.32), 0.17, 0.13, one, 0.1)
+    g.lump(v(0.0, 2.06, 0.36), v(0.0, 2.05, 0.42), 0.135, 0.12, one, 0.06)
+    g.lump(v(0.0, 2.02, 0.48), v(0.0, 1.98, 0.68), 0.075, 0.048, v(0.95, 0.9, 1.0), 0.05)
+    g.lump(v(0.0, 1.93, 0.44), v(0.0, 1.9, 0.62), 0.055, 0.03, one, 0.03)
+    g.paint(0x0E0C0B, empire.geo.SKIN)
+    g.ball(v(0.0, 2.0, 0.725), 0.03)
+    g.paint(0xD8CDB0, empire.geo.SKIN)
+    for s in [1.0f32, 0.0 - 1.0] {
+        g.bar(v(0.035 * s, 1.955, 0.66), v(0.035 * s, 1.885, 0.67), 0.013, 0.001, 4)
+        g.bar(v(0.04 * s, 1.96, 0.57), v(0.04 * s, 1.9, 0.57), 0.011, 0.001, 4)
+    }
+    g.paint(0xFFB020, empire.geo.GLOW)
+    for s in [1.0f32, 0.0 - 1.0] { g.ball(v(0.06 * s, 2.085, 0.475), 0.024) }
+    g.paint(0x241F1C, empire.geo.FUR)
+    for s in [1.0f32, 0.0 - 1.0] { g.bar(v(0.09 * s, 2.13, 0.3), v(0.14 * s, 2.36, 0.24), 0.055, 0.004, 6) }
+    g.sculpt(0.036)
+    hulk(1.2, 1.0, 0.35, CLAWS, [v(0.0, 1.12, 0.0 - 0.08), v(0.0, 1.84, 0.14), shoulder, elbow, hand, hip, knee, hock])
+}
+
+priv fn troll(mut g: empire.geo.Mesh) -> Rig {
+    let one = v(1.0, 1.0, 1.0)
+    let hide: u32 = 0x59604E
+    let shoulder = v(0.78, 2.72, 0.15)
+    let elbow = v(1.05, 1.9, 0.1)
+    let hand = v(1.08, 1.12, 0.35)
+    let hip = v(0.36, 1.35, 0.0)
+    let knee = v(0.45, 0.75, 0.15)
+    g.on(HIPS)
+    g.paint(hide, empire.geo.SKIN)
+    g.lump(v(0.0 - 0.2, 1.42, 0.0), v(0.2, 1.42, 0.0), 0.42, 0.42, one, 0.2)
+    g.paint(0x3A2A1C, empire.geo.FUR)
+    g.lump(v(0.0, 1.42, 0.0), v(0.0, 1.05, 0.05), 0.48, 0.5, v(1.1, 1.0, 0.95), 0.05)
+    g.paint(0xD8CCB0, empire.geo.SKIN)
+    g.ball(v(0.0, 1.5, 0.52), 0.12)
+    g.lump(v(0.0, 1.45, 0.58), v(0.0, 1.38, 0.6), 0.07, 0.06, one, 0.05)
+    g.on(CHEST)
+    g.paint(hide, empire.geo.SKIN)
+    g.lump(v(0.0, 1.65, 0.12), v(0.0, 1.9, 0.12), 0.52, 0.55, v(1.05, 1.0, 1.0), 0.2)
+    g.lump(v(0.0 - 0.38, 2.5, 0.05), v(0.38, 2.5, 0.05), 0.5, 0.5, v(1.0, 0.95, 0.9), 0.22)
+    g.paint(0x474E42, empire.geo.ROCK)
+    let warts: [(f32, f32, f32, f32); 7] = [(0.0, 2.9, 0.0 - 0.3, 0.17), (0.35, 2.85, 0.0 - 0.25, 0.14), (0.0 - 0.4, 2.8, 0.0 - 0.3, 0.16), (0.2, 2.45, 0.0 - 0.42, 0.13), (0.0 - 0.18, 2.3, 0.0 - 0.45, 0.14), (0.65, 2.95, 0.0, 0.13), (0.0 - 0.7, 2.98, 0.0, 0.15)]
+    for w in warts { g.lump(v(w.0, w.1, w.2), v(w.0, w.1 + 0.05, w.2 - 0.02), w.3, w.3 * 0.7, one, 0.05) }
+    for s in [1.0f32, 0.0 - 1.0] {
+        g.paint(hide, empire.geo.SKIN)
+        g.on(if s > 0.0 { L_ARM } else { R_ARM })
+        g.lump(shoulder.side(s), elbow.side(s), 0.33, 0.21, one, 0.16)
+        g.on(if s > 0.0 { L_HAND } else { R_HAND })
+        g.lump(elbow.side(s), hand.side(s), 0.24, 0.2, one, 0.1)
+        g.lump(hand.side(s), hand.add(v(0.0, 0.0 - 0.18, 0.08)).side(s), 0.21, 0.17, v(0.8, 1.0, 1.1), 0.08)
+        for i in 0..3 { let z = i.to_f32() * 0.13 - 0.05; g.lump(hand.add(v(0.0, 0.0 - 0.25, z)).side(s), hand.add(v(0.0 - 0.06, 0.0 - 0.45, z + 0.05)).side(s), 0.07, 0.055, one, 0.04) }
+        g.on(if s > 0.0 { L_LEG } else { R_LEG })
+        g.lump(hip.side(s), knee.side(s), 0.34, 0.23, one, 0.14)
+        g.on(if s > 0.0 { L_SHIN } else { R_SHIN })
+        g.lump(knee.side(s), v(0.47, 0.2, 0.0).side(s), 0.23, 0.18, one, 0.08)
+        g.lump(v(0.47, 0.13, 0.0).side(s), v(0.5, 0.1, 0.32).side(s), 0.2, 0.17, v(1.1, 0.7, 1.0), 0.08)
+    }
+    g.on(HEAD)
+    g.paint(hide, empire.geo.SKIN)
+    g.lump(v(0.0, 2.75, 0.3), v(0.0, 2.95, 0.5), 0.28, 0.25, one, 0.14)
+    g.lump(v(0.0 - 0.1, 2.82, 0.66), v(0.1, 2.82, 0.66), 0.17, 0.17, one, 0.08)
+    g.lump(v(0.0 - 0.13, 3.05, 0.67), v(0.13, 3.05, 0.67), 0.075, 0.075, one, 0.06)
+    g.lump(v(0.0, 3.0, 0.76), v(0.0, 2.9, 0.86), 0.05, 0.08, one, 0.05)
+    g.paint(0xD8CCA0, empire.geo.SKIN)
+    for s in [1.0f32, 0.0 - 1.0] { g.bar(v(0.14 * s, 2.8, 0.78), v(0.2 * s, 3.02, 0.88), 0.045, 0.004, 6) }
+    g.paint(0xF0A018, empire.geo.GLOW)
+    for s in [1.0f32, 0.0 - 1.0] { g.ball(v(0.11 * s, 2.985, 0.735), 0.04) }
+    g.paint(hide, empire.geo.SKIN)
+    for s in [1.0f32, 0.0 - 1.0] { g.bar(v(0.22 * s, 2.98, 0.48), v(0.5 * s, 3.1, 0.38), 0.09, 0.008, 6) }
+    // A torn trunk for a club.
+    g.on(ARMS)
+    let p = v(0.0 - 1.08, 0.98, 0.4)
+    g.paint(0x4A3824, empire.geo.BARK)
+    g.bar(p.add(v(0.0, 0.0, 0.0 - 0.4)), p.add(v(0.0, 0.0, 0.7)), 0.09, 0.12, 8)
+    g.bar(p.add(v(0.0, 0.0, 0.7)), p.add(v(0.0, 0.05, 1.8)), 0.12, 0.27, 9)
+    g.bar(p.add(v(0.0, 0.05, 1.8)), p.add(v(0.0, 0.05, 1.95)), 0.27, 0.17, 9)
+    g.paint(0x5A5654, empire.geo.METAL)
+    for i in 0..9 { let a = i.to_f32() * 2.4; let z = 1.05 + i.to_f32() * 0.09; let r = 0.12 + (z - 0.7) * 0.13; g.bar(p.add(v(a.sin() * r, a.cos() * r, z)), p.add(v(a.sin() * (r + 0.17), a.cos() * (r + 0.17), z)), 0.045, 0.004, 5) }
+    g.sculpt(0.075)
+    hulk(1.8, 1.0, 0.2, CLUB, [v(0.0, 1.42, 0.0), v(0.0, 2.72, 0.25), shoulder, elbow, hand, hip, knee, knee])
+}
+
+priv fn golem(mut g: empire.geo.Mesh) -> Rig {
+    let shoulder = v(0.62, 2.05, 0.0)
+    let elbow = v(0.78, 1.45, 0.0)
+    let hand = v(0.8, 0.85, 0.12)
+    let hip = v(0.26, 1.1, 0.0)
+    let knee = v(0.32, 0.6, 0.03)
+    let rock: u32 = 0x6A645E
+    let brass: u32 = 0x9A7338
+    g.on(HIPS)
+    g.paint(rock, empire.geo.ROCK)
+    slab(mut g, v(0.0, 1.12, 0.0), 0.72, 0.42, 0.5, 1.1)
+    g.paint(brass, empire.geo.METAL)
+    slab(mut g, v(0.0, 1.32, 0.0), 0.84, 0.1, 0.6, 1.0)
+    g.paint(0xFFFFFF, empire.geo.BANNER)
+    g.quad(v(0.0 - 0.17, 0.62, 0.36), v(0.17, 0.62, 0.36), v(0.17, 1.3, 0.32), v(0.0 - 0.17, 1.3, 0.32))
+    g.on(CHEST)
+    g.paint(rock, empire.geo.ROCK)
+    slab(mut g, v(0.0, 1.56, 0.0), 0.75, 0.42, 0.55, 1.35)
+    slab(mut g, v(0.0, 1.98, 0.0), 1.05, 0.5, 0.75, 0.82)
+    g.paint(brass, empire.geo.METAL)
+    slab(mut g, v(0.0, 1.78, 0.0), 1.06, 0.07, 0.78, 1.0)
+    g.bar(v(0.0, 1.95, 0.3), v(0.0, 1.95, 0.44), 0.2, 0.17, 12)
+    g.paint(0xFF9028, empire.geo.GLOW)
+    g.bar(v(0.0, 1.95, 0.4), v(0.0, 1.95, 0.455), 0.13, 0.11, 10)
+    for i in 0..3 { let x = (i.to_f32() - 1.0) * 0.32; g.block(x, 1.62, 0.36, 0.05, 0.12, 0.03, 1.0) }
+    for s in [1.0f32, 0.0 - 1.0] {
+        g.on(if s > 0.0 { L_ARM } else { R_ARM })
+        g.paint(rock, empire.geo.ROCK)
+        slab(mut g, shoulder.add(v(0.06, 0.08, 0.0)).side(s), 0.5, 0.46, 0.55, 0.75)
+        slab(mut g, shoulder.mix(elbow, 0.6).side(s), 0.28, 0.5, 0.3, 1.0)
+        g.paint(brass, empire.geo.METAL)
+        slab(mut g, shoulder.add(v(0.06, 0.0 - 0.14, 0.0)).side(s), 0.52, 0.07, 0.57, 1.0)
+        g.on(if s > 0.0 { L_HAND } else { R_HAND })
+        g.paint(rock, empire.geo.ROCK)
+        slab(mut g, elbow.mix(hand, 0.45).side(s), 0.44, 0.6, 0.46, 0.75)
+        slab(mut g, hand.add(v(0.0, 0.0 - 0.08, 0.02)).side(s), 0.42, 0.32, 0.46, 1.1)
+        g.paint(brass, empire.geo.METAL)
+        slab(mut g, elbow.mix(hand, 0.7).side(s), 0.46, 0.09, 0.48, 1.0)
+        g.paint(0xFF9028, empire.geo.GLOW)
+        g.block(0.8 * s, 1.1, 0.215, 0.05, 0.2, 0.03, 1.0)
+        g.on(if s > 0.0 { L_LEG } else { R_LEG })
+        g.paint(rock, empire.geo.ROCK)
+        slab(mut g, hip.mix(knee, 0.55).side(s), 0.34, 0.52, 0.36, 1.05)
+        g.on(if s > 0.0 { L_SHIN } else { R_SHIN })
+        slab(mut g, v(0.33, 0.36, 0.02).side(s), 0.42, 0.48, 0.44, 0.8)
+        slab(mut g, v(0.34, 0.09, 0.08).side(s), 0.44, 0.18, 0.62, 0.85)
+        g.paint(brass, empire.geo.METAL)
+        slab(mut g, v(0.33, 0.58, 0.05).side(s), 0.38, 0.09, 0.42, 1.0)
+    }
+    g.on(HEAD)
+    g.paint(rock, empire.geo.ROCK)
+    slab(mut g, v(0.0, 2.38, 0.1), 0.38, 0.38, 0.4, 0.8)
+    // A carved dwarf's beard.
+    slab(mut g, v(0.0, 2.17, 0.31), 0.3, 0.32, 0.12, 1.2)
+    g.paint(brass, empire.geo.METAL)
+    slab(mut g, v(0.0, 2.53, 0.1), 0.4, 0.08, 0.42, 0.9)
+    g.paint(0xFFB040, empire.geo.GLOW)
+    for s in [1.0f32, 0.0 - 1.0] { g.block(0.09 * s, 2.36, 0.29, 0.08, 0.04, 0.04, 1.0) }
+    hulk(1.4, 1.0, 0.0, HAMMER, [v(0.0, 1.12, 0.0), v(0.0, 2.2, 0.05), shoulder, elbow, hand, hip, knee, knee])
+}
+
+priv fn treant(mut g: empire.geo.Mesh) -> Rig {
+    let one = v(1.0, 1.0, 1.0)
+    let bark: u32 = 0x4A3C2A
+    let shoulder = v(0.55, 2.5, 0.0)
+    let elbow = v(0.95, 1.8, 0.1)
+    let hand = v(0.95, 1.0, 0.3)
+    let hip = v(0.24, 1.35, 0.0)
+    let knee = v(0.38, 0.75, 0.12)
+    g.paint(bark, empire.geo.BARK)
+    g.on(HIPS)
+    g.lump(v(0.0, 1.35, 0.0), v(0.0, 1.55, 0.0), 0.36, 0.33, one, 0.15)
+    g.on(CHEST)
+    g.lump(v(0.0, 1.6, 0.0), v(0.05, 2.5, 0.0), 0.34, 0.46, v(1.1, 1.0, 0.9), 0.15)
+    for i in 0..6 { let a = i.to_f32() * 1.05; g.lump(v(a.sin() * 0.3, 1.5, a.cos() * 0.28), v((a + 0.5).sin() * 0.45, 2.6, (a + 0.5).cos() * 0.4), 0.07, 0.09, one, 0.05) }
+    // Branches and leaves for a crown.
+    let boughs: [(f32, f32, f32, f32); 7] = [(0.0, 3.7, 0.0 - 0.2, 0.62), (0.6, 3.4, 0.0 - 0.1, 0.48), (0.0 - 0.6, 3.5, 0.0, 0.5), (0.3, 3.55, 0.35, 0.4), (0.0 - 0.3, 3.75, 0.0 - 0.5, 0.45), (0.85, 3.0, 0.0 - 0.3, 0.33), (0.0 - 0.9, 3.0, 0.0 - 0.2, 0.36)]
+    for b in boughs {
+        g.paint(bark, empire.geo.BARK)
+        g.bar(v(b.0 * 0.4, 2.6, b.2 * 0.4), v(b.0, b.1, b.2), 0.1, 0.03, 6)
+        g.paint(0x35461F, empire.geo.LEAF)
+        empire.nature.foliage(mut g, v(b.0, b.1, b.2), b.3, 46, 0.2, (b.0 * 91.0 + 200.0).to_u64())
+    }
+    g.on(HEAD)
+    g.paint(bark, empire.geo.BARK)
+    g.lump(v(0.0, 2.75, 0.2), v(0.0, 2.55, 0.32), 0.24, 0.2, one, 0.1)
+    g.lump(v(0.0 - 0.14, 2.86, 0.4), v(0.14, 2.86, 0.4), 0.06, 0.06, one, 0.05)
+    g.paint(0x6A7A40, empire.geo.LEAF)
+    g.lump(v(0.0, 2.48, 0.42), v(0.0, 2.05, 0.46), 0.13, 0.04, v(1.2, 1.0, 0.6), 0.06)
+    g.paint(0x90FF60, empire.geo.GLOW)
+    for s in [1.0f32, 0.0 - 1.0] { g.ball(v(0.1 * s, 2.77, 0.42), 0.042) }
+    for s in [1.0f32, 0.0 - 1.0] {
+        g.paint(bark, empire.geo.BARK)
+        g.on(if s > 0.0 { L_ARM } else { R_ARM })
+        g.lump(shoulder.side(s), elbow.side(s), 0.2, 0.14, one, 0.12)
+        g.on(if s > 0.0 { L_HAND } else { R_HAND })
+        g.lump(elbow.side(s), hand.side(s), 0.15, 0.17, one, 0.08)
+        for i in 0..4 { let a = i.to_f32() * 0.5 - 0.75; g.lump(hand.side(s), hand.add(v(a * 0.25, 0.0 - 0.45, 0.1 + a * 0.2)).side(s), 0.08, 0.025, one, 0.06) }
+        g.on(if s > 0.0 { L_LEG } else { R_LEG })
+        g.lump(hip.side(s), knee.side(s), 0.24, 0.19, one, 0.12)
+        g.on(if s > 0.0 { L_SHIN } else { R_SHIN })
+        g.lump(knee.side(s), v(0.42, 0.12, 0.0).side(s), 0.19, 0.2, one, 0.08)
+        for i in 0..5 { let a = i.to_f32() * 1.1 - 1.6; g.lump(v(0.42, 0.14, 0.0).side(s), v(0.42 + a.sin() * 0.42, 0.03, a.cos() * 0.42).side(s), 0.1, 0.03, one, 0.07) }
+    }
+    g.sculpt(0.065)
+    hulk(1.75, 1.0, 0.05, CLUB, [v(0.0, 1.4, 0.0), v(0.0, 2.55, 0.1), shoulder, elbow, hand, hip, knee, knee])
+}
+
+/// Bones: 0 trunk, 1 and 13 neck, 2 head, 14 jaw, 3-4 and 5-6 wings, 7-10 forelegs, 15-18 hind legs, 11, 12, 19 tail.
+priv fn dragon(mut g: empire.geo.Mesh) -> Rig {
+    let one = v(1.0, 1.0, 1.0)
+    let hide: u32 = 0x38140F
+    let belly: u32 = 0x8A6A48
+    let bone: u32 = 0xB8A888
+    g.paint(hide, empire.geo.SCALE)
+    let chest = v(0.0, 2.3, 1.1)
+    let rump = v(0.0, 2.1, 0.0 - 1.3)
+    part(mut g, 0, chest, v(0.0, 2.2, 0.0), 0.85, 0.75, 0.3)
+    part(mut g, 0, v(0.0, 2.2, 0.0), rump, 0.75, 0.6, 0.3)
+    part(mut g, 0, v(0.0 - 0.55, 2.8, 0.9), v(0.55, 2.8, 0.9), 0.42, 0.42, 0.3)
+    let n1 = v(0.0, 2.75, 1.75)
+    let n2 = v(0.0, 3.7, 2.55)
+    let skull = v(0.0, 4.3, 3.15)
+    part(mut g, 1, n1, n2, 0.56, 0.38, 0.25)
+    part(mut g, 13, n2, skull, 0.38, 0.3, 0.2)
+    g.paint(belly, empire.geo.SCALE)
+    part(mut g, 0, v(0.0, 1.75, 1.2), v(0.0, 1.62, 0.0 - 0.8), 0.55, 0.42, 0.15)
+    part(mut g, 1, v(0.0, 2.5, 1.98), v(0.0, 3.5, 2.75), 0.38, 0.26, 0.12)
+    g.paint(hide, empire.geo.SCALE)
+    // Tail.
+    let t1 = v(0.0, 1.95, 0.0 - 2.6)
+    let t2 = v(0.0, 1.55, 0.0 - 4.1)
+    let t3 = v(0.0, 1.35, 0.0 - 5.9)
+    part(mut g, 11, rump, t1, 0.58, 0.38, 0.2)
+    part(mut g, 12, t1, t2, 0.38, 0.23, 0.15)
+    part(mut g, 19, t2, t3, 0.23, 0.05, 0.1)
+    // Head.
+    g.on(2)
+    g.lump(v(0.0, 4.4, 3.2), v(0.0, 4.4, 3.45), 0.34, 0.32, one, 0.15)
+    g.lump(v(0.0, 4.36, 3.6), v(0.0, 4.24, 4.25), 0.24, 0.15, v(1.1, 0.8, 1.0), 0.12)
+    g.lump(v(0.0 - 0.2, 4.56, 3.55), v(0.2, 4.56, 3.55), 0.09, 0.09, one, 0.08)
+    for s in [1.0f32, 0.0 - 1.0] { g.ball(v(0.1 * s, 4.34, 4.25), 0.07) }
+    g.on(14)
+    g.lump(v(0.0, 4.12, 3.4), v(0.0, 4.02, 4.1), 0.19, 0.1, v(1.1, 0.7, 1.0), 0.08)
+    g.paint(0xFFB020, empire.geo.GLOW)
+    g.on(2)
+    for s in [1.0f32, 0.0 - 1.0] { g.ball(v(0.21 * s, 4.47, 3.62), 0.065) }
+    g.paint(bone, empire.geo.SKIN)
+    for s in [1.0f32, 0.0 - 1.0] {
+        g.on(2)
+        g.bar(v(0.17 * s, 4.65, 3.2), v(0.34 * s, 4.95, 2.6), 0.12, 0.08, 8)
+        g.bar(v(0.34 * s, 4.95, 2.6), v(0.4 * s, 5.02, 2.05), 0.08, 0.005, 8)
+        g.bar(v(0.3 * s, 4.35, 3.2), v(0.55 * s, 4.38, 2.75), 0.07, 0.005, 6)
+        for i in 0..5 {
+            let z = 3.75 + i.to_f32() * 0.12
+            g.on(2)
+            g.bar(v(0.16 * s, 4.22, z), v(0.15 * s, 4.08, z + 0.02), 0.028, 0.002, 4)
+            g.on(14)
+            g.bar(v(0.12 * s, 4.07, z - 0.05), v(0.13 * s, 4.19, z - 0.04), 0.024, 0.002, 4)
+        }
+    }
+    // Spines down the back.
+    let ridge: [(u32, empire.geo.V3, empire.geo.V3, f32, u64); 6] = [(13, n2, skull, 0.33, 4), (1, n1, n2, 0.46, 5), (0, chest.add(v(0.0, 0.2, 0.3)), rump, 0.68, 9), (11, rump, t1, 0.46, 5), (12, t1, t2, 0.29, 5), (19, t2, t3, 0.13, 6)]
+    for r in ridge {
+        g.on(r.0)
+        let d = r.2.sub(r.1).unit()
+        let back = if r.0 == 13 || r.0 == 1 { v(0.0, 0.0 - d.z, d.y).scale(0.0 - 1.0) } else { v(0.0, 1.0, 0.0) }
+        for i in 0..r.4 {
+            let t = (i.to_f32() + 0.3) / r.4.to_f32()
+            let p = r.1.mix(r.2, t).add(back.scale(r.3))
+            let size: f32 = 0.16 + r.3 * 0.42
+            g.quad(p.add(d.scale(0.0 - size * 0.4)).sub(back.scale(0.1)), p.add(d.scale(size * 0.4)).sub(back.scale(0.1)), p.add(back.scale(size)).add(v(0.0, 0.0, 0.0 - size * 0.6)), p.add(back.scale(size * 0.9)).add(v(0.03, 0.0, 0.0 - size * 0.6)))
+        }
+    }
+    // Legs.
+    let front: [(f32, u32); 2] = [(1.0, 7), (0.0 - 1.0, 9)]
+    for l in front {
+        let s = l.0
+        g.paint(hide, empire.geo.SCALE)
+        part(mut g, l.1, v(0.62 * s, 2.1, 1.1), v(0.85 * s, 1.2, 0.85), 0.36, 0.2, 0.15)
+        part(mut g, l.1 + 1, v(0.85 * s, 1.2, 0.85), v(0.85 * s, 0.2, 1.15), 0.2, 0.14, 0.08)
+        part(mut g, l.1 + 1, v(0.85 * s, 0.14, 1.15), v(0.87 * s, 0.1, 1.45), 0.16, 0.13, 0.08)
+        part(mut g, l.1 + 8, v(0.5 * s, 2.0, 0.0 - 1.1), v(0.8 * s, 1.1, 0.0 - 0.75), 0.46, 0.26, 0.15)
+        part(mut g, l.1 + 9, v(0.8 * s, 1.1, 0.0 - 0.75), v(0.82 * s, 0.55, 0.0 - 1.4), 0.25, 0.14, 0.08)
+        part(mut g, l.1 + 9, v(0.82 * s, 0.55, 0.0 - 1.4), v(0.82 * s, 0.14, 0.0 - 1.1), 0.14, 0.15, 0.08)
+        part(mut g, l.1 + 9, v(0.82 * s, 0.12, 0.0 - 1.1), v(0.84 * s, 0.1, 0.0 - 0.75), 0.17, 0.13, 0.08)
+        g.paint(0x1C1612, empire.geo.SKIN)
+        for i in 0..3 {
+            let x = 0.85 * s + (i.to_f32() - 1.0) * 0.13
+            g.on(l.1 + 1)
+            g.bar(v(x, 0.13, 1.5), v(x, 0.03, 1.78), 0.055, 0.004, 5)
+            g.on(l.1 + 9)
+            g.bar(v(x, 0.13, 0.0 - 0.68), v(x, 0.03, 0.0 - 0.4), 0.055, 0.004, 5)
+        }
+    }
+    // Wings, spread level at rest.
+    let sides: [(f32, u32); 2] = [(1.0, 3), (0.0 - 1.0, 5)]
+    let root_z: f32 = 0.95
+    for w in sides {
+        let s = w.0
+        let root = v(0.55 * s, 3.0, root_z)
+        let wrist = v(3.0 * s, 3.4, 1.55)
+        let tips = [v(6.9 * s, 3.2, 0.6), v(6.2 * s, 3.05, 0.0 - 1.3), v(4.7 * s, 2.95, 0.0 - 2.3), v(3.0 * s, 2.9, 0.0 - 2.5)]
+        g.paint(hide, empire.geo.SCALE)
+        g.on(w.1)
+        g.bar(root, v(1.9 * s, 3.5, 0.75), 0.25, 0.16, 8)
+        g.bar(v(1.9 * s, 3.5, 0.75), wrist, 0.16, 0.13, 8)
+        g.paint(0x2C0E0C, empire.geo.SKIN)
+        let hem = v(0.5 * s, 2.7, 0.0 - 1.3)
+        let hem2 = v(1.7 * s, 2.85, 0.0 - 1.75)
+        g.tri(root, v(1.9 * s, 3.5, 0.75), hem)
+        g.tri(v(1.9 * s, 3.5, 0.75), hem2, hem)
+        g.tri(v(1.9 * s, 3.5, 0.75), wrist, hem2)
+        g.tri(wrist, tips[3], hem2)
+        g.on(w.1 + 1)
+        g.paint(hide, empire.geo.SCALE)
+        for t in tips { g.bar(wrist, wrist.mix(t, 0.5).add(v(0.0, 0.12, 0.0)), 0.1, 0.065, 6); g.bar(wrist.mix(t, 0.5).add(v(0.0, 0.12, 0.0)), t, 0.065, 0.01, 6) }
+        g.paint(bone, empire.geo.SKIN)
+        g.bar(wrist, wrist.add(v(0.1 * s, 0.35, 0.4)), 0.09, 0.005, 6)
+        g.paint(0x2C0E0C, empire.geo.SKIN)
+        for i in 0..3 {
+            let (a, b) = (tips[i], tips[i + 1])
+            let (ma, mb) = (wrist.mix(a, 0.5).add(v(0.0, 0.12, 0.0)), wrist.mix(b, 0.5).add(v(0.0, 0.12, 0.0)))
+            let sag = a.mix(b, 0.5).mix(wrist, 0.2)
+            let mid = ma.mix(mb, 0.5).add(v(0.0, 0.0 - 0.12, 0.0))
+            g.tri(wrist, ma, mid)
+            g.tri(wrist, mid, mb)
+            g.tri(ma, a, sag)
+            g.tri(ma, sag, mid)
+            g.tri(mid, sag, mb)
+            g.tri(mb, sag, b)
+        }
+    }
+    g.sculpt(0.095)
+    let points: Vec<empire.geo.V3> = [v(0.0, 2.2, 0.0), n1, skull, v(0.55, 3.0, root_z), v(3.0, 3.4, 1.55), v(0.0 - 0.55, 3.0, root_z), v(0.0 - 3.0, 3.4, 1.55), v(0.62, 2.1, 1.1), v(0.85, 1.2, 0.85), v(0.0 - 0.62, 2.1, 1.1), v(0.0 - 0.85, 1.2, 0.85), rump, t1, n2, v(0.0, 4.15, 3.35), v(0.5, 2.0, 0.0 - 1.1), v(0.8, 1.1, 0.0 - 0.75), v(0.0 - 0.5, 2.0, 0.0 - 1.1), v(0.0 - 0.8, 1.1, 0.0 - 0.75), t2]
+    let rig = skeleton(.Dragon, points, [0, 0, 13, 0, 3, 0, 5, 0, 7, 0, 9, 0, 11, 1, 2, 0, 15, 0, 17, 12])
+    rig.height = 5.0
+    rig.winged = true
+    rig
+}
+
+// ---------- movement ----------
+
+@derive(Copy, Eq)
+pub enum Clip { Idle, Walk, Strike, Work, Cast, Die }
+
+/// How far through a swing: a slow wind-up, a fast cut, and an easy return. -1 is wound up, 1 struck.
+priv fn swing(t: f32) -> f32 {
+    if t < 0.35 { return 0.0 - std.f32.smoothstep(0.0, 0.35, t) }
+    if t < 0.5 { return std.f32.smoothstep(0.35, 0.5, t) * 2.0 - 1.0 }
+    1.0 - std.f32.smoothstep(0.55, 1.0, t)
+}
+
+/// Write the 20 bone matrices of a pose. `t` runs 0 to 1 through a strike, cast
+/// or death, is a running phase in radians while walking, and seconds otherwise.
+pub fn pose(rig: Rig, clip: Clip, t: f32, mut out: Vec<f32>) {
+    let z = v(0.0, 0.0, 0.0)
+    let r: [empire.geo.V3; 20] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z]
+    let root = z
+    match rig.family {
+        .Biped => biped(rig, clip, t, mut r, mut root)
+        .Rider => mounted(clip, t, mut r, mut root)
+        .Dragon => serpent(clip, t, mut r, mut root)
+    }
+    let id = empire.geo.Mat.id()
+    let world: [empire.geo.Mat; 20] = [id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id, id]
+    // The rider's seat is bone 19 yet carries bone 1, so it goes first.
+    let order: [u64; 20] = if rig.family == .Dragon { [0, 1, 13, 2, 14, 3, 4, 5, 6, 7, 8, 9, 10, 15, 16, 17, 18, 11, 12, 19] } else { [0, 19, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18] }
+    for i in order {
+        let p = rig.pivots[i]
+        let local = empire.geo.shift(p).times(empire.geo.turn(r[i])).times(empire.geo.shift(p.scale(0.0 - 1.0)))
+        world[i] = if i == 0 { empire.geo.shift(root).times(local) } else { world[rig.parents[i].to_u64()].times(local) }
+    }
+    for m in world {
+        let row: [f32; 12] = [m.a, m.b, m.c, m.d, m.e, m.f, m.g, m.h, m.i, m.j, m.k, m.l]
+        for x in row { out.push(x) }
+    }
+}
+
+priv fn biped(rig: Rig, clip: Clip, t: f32, mut r: [empire.geo.V3; 20], mut root: empire.geo.V3) {
+    let u = rig.height / 1.8
+    let back = rig.hunch
+    let bow = rig.holds == BOW
+    // Standing: weight settled, weapon ready.
+    r[1] = v(back, 0.0, 0.0)
+    r[2] = v(0.0 - back * 0.8, 0.0, 0.0)
+    r[3] = v(0.0 - 0.12 - back * 0.7, 0.0, 0.1)
+    r[4] = v(0.0 - 0.5, 0.0, 0.0)
+    r[5] = v(0.0 - 0.12 - back * 0.7, 0.0, 0.0 - 0.1)
+    r[6] = v(0.0 - 0.6, 0.0, 0.0)
+    if rig.holds == CROSSBOW { r[5] = v(0.0 - 0.35, 0.35, 0.0); r[6] = v(0.0 - 1.05, 0.0, 0.0); r[3] = v(0.0 - 0.65, 0.0 - 0.5, 0.0); r[4] = v(0.0 - 0.95, 0.0, 0.0) }
+    match clip {
+        .Idle => {
+            let breath = (t * 1.7).sin()
+            r[1].x += breath * 0.025
+            r[2].y = (t * 0.6).sin() * 0.25
+            r[3].x += breath * 0.03
+            r[5].x += breath * 0.03
+            r[11] = v(0.05 + (t * 1.1).sin() * 0.05, 0.0, 0.0)
+            r[7] = v(0.0 - 0.08, 0.0, 0.04)
+            r[9] = v(0.08, 0.0, 0.0 - 0.04)
+        }
+        .Walk => {
+            let s = t.sin()
+            let c = t.cos()
+            root.y = (0.02 - 0.05 * s * s) * u
+            r[0] = v(0.06, s * 0.08, 0.0)
+            r[7] = v(0.0 - s * 0.62, 0.0, 0.0)
+            r[9] = v(s * 0.62, 0.0, 0.0)
+            r[8] = v(std.f32.max(0.0, c) * 0.95 + 0.08, 0.0, 0.0)
+            r[10] = v(std.f32.max(0.0, 0.0 - c) * 0.95 + 0.08, 0.0, 0.0)
+            r[1].x += 0.07
+            r[1].y = 0.0 - s * 0.12
+            if rig.holds != CROSSBOW {
+                r[3].x += s * 0.42
+                r[5].x -= s * 0.36
+            }
+            r[11] = v(0.42 + (t * 2.0).sin() * 0.09, 0.0, 0.0)
+        }
+        .Strike => {
+            let w = swing(t)
+            let wound = std.f32.max(0.0, 0.0 - w)
+            let hit = std.f32.max(0.0, w)
+            r[7] = v(0.0 - 0.35, 0.0, 0.05)
+            r[8] = v(0.3, 0.0, 0.0)
+            r[9] = v(0.35, 0.0, 0.0 - 0.05)
+            r[10] = v(0.15, 0.0, 0.0)
+            r[11] = v(0.2 + hit * 0.3, 0.0, 0.0)
+            if bow {
+                let draw = std.f32.smoothstep(0.05, 0.42, t) * (1.0 - std.f32.smoothstep(0.46, 0.52, t))
+                r[0].y = 0.0 - 0.9
+                r[1].y = 0.0 - 0.2
+                r[2].y = 1.0
+                r[3] = v(0.0 - 1.5, 1.0, 0.0)
+                r[4] = v(0.0 - 0.05, 0.0, 0.0)
+                r[5] = v(0.0 - 1.45, 0.9 - draw * 1.3, 0.0)
+                r[6] = v(0.0 - 0.3 - draw * 1.7, 0.0, 0.0)
+            } else if rig.holds == CROSSBOW {
+                let kick = std.f32.smoothstep(0.4, 0.45, t) * (1.0 - std.f32.smoothstep(0.45, 0.7, t))
+                r[5] = v(0.0 - 1.25 - kick * 0.25, 0.3, 0.0)
+                r[6] = v(0.0 - 0.3, 0.0, 0.0)
+                r[3] = v(0.0 - 1.3, 0.0 - 0.5, 0.0)
+                r[4] = v(0.0 - 0.3, 0.0, 0.0)
+                r[1].x = 0.0 - kick * 0.12
+            } else if rig.holds == CLAWS || rig.holds == TWIN {
+                r[1] = v(back + hit * 0.3, 0.0 - wound * 0.5 + hit * 0.5, 0.0)
+                r[5] = v(0.0 - 1.1 - wound * 1.5 + hit * 0.2, 0.3 * hit, 0.0 - 0.5 * wound)
+                r[6] = v(0.0 - 0.5 - wound * 0.6, 0.0, 0.0)
+                r[3] = v(0.0 - 1.0 + wound * 0.4 - hit * 1.1, 0.0, 0.4 * wound)
+                r[4] = v(0.0 - 0.7 - hit * 0.4, 0.0, 0.0)
+            } else {
+                r[1] = v(back + hit * 0.35 - wound * 0.18, 0.0 - wound * 0.45 + hit * 0.35, 0.0)
+                r[5] = v(0.0 - 1.0 - wound * 1.6 + hit * 0.25, 0.0, 0.0 - 0.3 * wound)
+                r[6] = v(0.0 - 0.45 - wound * 0.7 + hit * 0.3, 0.0, 0.0)
+                r[3] = v(0.0 - 0.7, 0.4, 0.2)
+                r[4] = v(0.0 - 1.1, 0.0, 0.0)
+                if rig.holds == GREATSWORD || rig.holds == CLUB || rig.holds == HAMMER { r[3] = v(r[5].x, 0.0 - 0.5, 0.0); r[4] = v(r[6].x - 0.2, 0.0, 0.0) }
+            }
+        }
+        .Work => {
+            let w = swing((t * 0.9).fract())
+            r[1] = v(back + 0.22 + w * 0.3, 0.0 - 0.15, 0.0)
+            r[5] = v(0.0 - 1.35 + w * 0.75, 0.0, 0.0)
+            r[6] = v(0.0 - 0.8 + w * 0.5, 0.0, 0.0)
+            r[3] = v(0.0 - 1.35 + w * 0.7, 0.0 - 0.5, 0.0)
+            r[4] = v(0.0 - 0.8 + w * 0.4, 0.0, 0.0)
+            r[7] = v(0.0 - 0.3, 0.0, 0.05)
+            r[8] = v(0.35, 0.0, 0.0)
+            r[9] = v(0.25, 0.0, 0.0 - 0.05)
+        }
+        .Cast => {
+            let up = std.f32.smoothstep(0.0, 0.35, t) * (1.0 - std.f32.smoothstep(0.6, 1.0, t))
+            r[1].x = back - up * 0.2
+            r[2].x = 0.0 - up * 0.2
+            r[3] = v(0.0 - 0.3 - up * 2.1, 0.0, 0.35 * up)
+            r[4] = v(0.0 - 0.4, 0.0, 0.0)
+            r[5] = v(0.0 - 0.3 - up * 1.9, 0.0, 0.0 - 0.35 * up)
+            r[6] = v(0.0 - 0.4, 0.0, 0.0)
+            r[11] = v(0.15 + up * 0.5, 0.0, 0.0)
+        }
+        .Die => {
+            let k = std.f32.smoothstep(0.0, 0.55, t)
+            let f = std.f32.smoothstep(0.25, 1.0, t)
+            root.y = 0.0 - (0.45 * k + 0.4 * f) * u
+            r[0] = v(0.0 - 1.5 * f, 0.3 * f, 0.0)
+            r[7] = v(0.0 - 1.1 * k + 0.7 * f, 0.0, 0.15 * f)
+            r[8] = v(1.6 * k - 1.1 * f, 0.0, 0.0)
+            r[9] = v(0.0 - 0.7 * k + 0.55 * f, 0.0, 0.0 - 0.2 * f)
+            r[10] = v(1.5 * k - 1.2 * f, 0.0, 0.0)
+            r[1] = v(0.5 * k - 0.6 * f, 0.0, 0.0)
+            r[3] = v(0.0 - 0.9 * k, 0.0, 1.0 * f)
+            r[5] = v(0.0 - 0.7 * k, 0.0, 0.0 - 1.2 * f)
+            r[2] = v(0.3 * k - 0.2 * f, 0.5 * f, 0.0)
+        }
+    }
+    // A staff stays upright however the arm bends.
+    if rig.holds == STAFF { r[12] = v(0.0 - r[5].x - r[6].x - r[1].x + (if clip == .Cast { 0.0 - 0.2 } else { 0.0 }), 0.0, 0.0) }
+    if rig.winged && clip != .Die {
+        let beat = if clip == .Walk { t * 1.3 } else { t * 7.0 }
+        let flap = if clip == .Strike { 0.3 } else { beat.sin() }
+        r[13] = v(0.0, 0.2, flap * 0.55)
+        r[14] = v(0.0, 0.0 - 0.2, 0.0 - flap * 0.55)
+        root.y = root.y - flap * 0.09 * u
+        if clip != .Strike { r[7] = v(0.35, 0.0, 0.05); r[8] = v(0.6, 0.0, 0.0); r[9] = v(0.2, 0.0, 0.0 - 0.05); r[10] = v(0.7, 0.0, 0.0) }
+    }
+}
+
+priv fn mounted(clip: Clip, t: f32, mut r: [empire.geo.V3; 20], mut root: empire.geo.V3) {
+    r[3] = v(0.0 - 0.4, 0.0, 0.1)
+    r[4] = v(0.0 - 0.9, 0.0, 0.0)
+    r[5] = v(0.0 - 0.3, 0.0, 0.0 - 0.1)
+    r[6] = v(0.0 - 0.8, 0.0, 0.0)
+    r[11] = v(0.15, 0.0, 0.0)
+    match clip {
+        .Walk => {
+            // A canter: hind legs drive a beat behind the forelegs.
+            let s = t.sin()
+            let q = (t + 0.7).sin()
+            let h = (t + 2.6).sin()
+            let k = (t + 3.3).sin()
+            root.y = (t + 1.2).sin() * 0.07
+            r[0] = v((t + 0.4).cos() * 0.07, 0.0, 0.0)
+            r[19] = v(0.0 - (t + 0.4).cos() * 0.07 + 0.08, 0.0, 0.0)
+            r[7] = v(0.0 - s * 0.75, 0.0, 0.0)
+            r[8] = v(std.f32.max(0.0, t.cos()) * 1.2, 0.0, 0.0)
+            r[9] = v(0.0 - q * 0.75, 0.0, 0.0)
+            r[10] = v(std.f32.max(0.0, (t + 0.7).cos()) * 1.2, 0.0, 0.0)
+            r[15] = v(0.0 - h * 0.7, 0.0, 0.0)
+            r[16] = v(0.0 - std.f32.max(0.0, (t + 2.6).cos()) * 0.5 + 0.1, 0.0, 0.0)
+            r[17] = v(0.0 - k * 0.7, 0.0, 0.0)
+            r[18] = v(0.0 - std.f32.max(0.0, (t + 3.3).cos()) * 0.5 + 0.1, 0.0, 0.0)
+            r[13] = v(0.2 + (t + 1.0).sin() * 0.1, 0.0, 0.0)
+            r[14] = v(0.0 - 0.0 + 0.6, (t * 0.5).sin() * 0.15, 0.0)
+            r[11] = v(0.6 + (t * 2.0).sin() * 0.1, 0.0, 0.0)
+        }
+        .Strike | .Cast | .Work => {
+            let w = swing(t)
+            let wound = std.f32.max(0.0, 0.0 - w)
+            let hit = std.f32.max(0.0, w)
+            r[1] = v(hit * 0.35, 0.0 - wound * 0.5 + hit * 0.4, 0.0 - hit * 0.15)
+            r[5] = v(0.0 - 1.0 - wound * 1.7 + hit * 0.5, 0.0, 0.0 - 0.3)
+            r[6] = v(0.0 - 0.5 - wound * 0.6 + hit * 0.3, 0.0, 0.0)
+            r[13] = v(0.0 - wound * 0.25, 0.0, 0.0)
+            r[7] = v(0.0 - wound * 0.5, 0.0, 0.0)
+            r[8] = v(wound * 0.9, 0.0, 0.0)
+        }
+        .Die => {
+            let f = std.f32.smoothstep(0.0, 0.8, t)
+            root.y = 0.0 - 0.75 * f
+            r[0] = v(0.0, 0.0, 1.45 * f)
+            r[7] = v(0.0 - 0.6 * f, 0.0, 0.0)
+            r[8] = v(0.9 * f, 0.0, 0.0)
+            r[9] = v(0.4 * f, 0.0, 0.0)
+            r[15] = v(0.0 - 0.4 * f, 0.0, 0.0)
+            r[13] = v(0.5 * f, 0.0, 0.0)
+            r[1] = v(0.3 * f, 0.4 * f, 0.4 * f)
+            r[5] = v(0.0 - 0.4, 0.0, 0.0 - 1.3 * f)
+        }
+        .Idle => {
+            r[13] = v(0.12 + (t * 0.8).sin() * 0.08, (t * 0.37).sin() * 0.15, 0.0)
+            r[14] = v(0.1, (t * 1.3).sin() * 0.2, 0.0)
+            r[1].x = (t * 1.6).sin() * 0.02
+            r[2].y = (t * 0.5).sin() * 0.3
+        }
+    }
+}
+
+priv fn serpent(clip: Clip, t: f32, mut r: [empire.geo.V3; 20], mut root: empire.geo.V3) {
+    let time = if clip == .Walk { t * 0.6 } else { t * 2.6 }
+    if clip == .Die {
+        let f = std.f32.smoothstep(0.0, 0.8, t)
+        root.y = 0.0 - 1.35 * f
+        r[0] = v(0.0, 0.0, 0.35 * f)
+        r[1] = v(0.9 * f, 0.3 * f, 0.0)
+        r[13] = v(0.5 * f, 0.3 * f, 0.0)
+        r[2] = v(0.0 - 0.4 * f, 0.0, 0.0)
+        r[3] = v(0.0, 0.0, 0.0 - 0.7 * f)
+        r[4] = v(0.0, 0.0 - 0.6 * f, 0.4 * f)
+        r[5] = v(0.0, 0.0, 0.35 * f)
+        r[6] = v(0.0, 0.5 * f, 0.0 - 0.3 * f)
+        for i in [7u64, 9, 15, 17] { r[i] = v(0.6 * f, 0.0, 0.0) }
+        r[14].x = 0.5 * f
+        return
+    }
+    let beat = time.sin()
+    let lag = (time - 0.9).sin()
+    root.y = 0.0 - beat * 0.28
+    r[0] = v(0.06 + (time * 0.5).sin() * 0.02, 0.0, 0.0)
+    r[3] = v(0.0, 0.0, 0.12 + beat * 0.62)
+    r[4] = v(0.0, 0.0, 0.0 - 0.05 + lag * 0.55)
+    r[5] = v(0.0, 0.0, 0.0 - 0.12 - beat * 0.62)
+    r[6] = v(0.0, 0.0, 0.05 - lag * 0.55)
+    r[1] = v(0.32 + lag * 0.05, (time * 0.31).sin() * 0.12, 0.0)
+    r[13] = v(0.2, (time * 0.31).sin() * 0.12, 0.0)
+    r[2] = v(0.0 - 0.45, 0.0, 0.0)
+    r[11] = v(0.08 + lag * 0.07, (time * 0.4).sin() * 0.16, 0.0)
+    r[12] = v(0.04, (time * 0.4 - 0.8).sin() * 0.22, 0.0)
+    r[19] = v(0.0, (time * 0.4 - 1.6).sin() * 0.3, 0.0)
+    // Legs trail in flight.
+    r[7] = v(0.9, 0.0, 0.0)
+    r[8] = v(0.0 - 1.3, 0.0, 0.0)
+    r[9] = v(0.9, 0.0, 0.0)
+    r[10] = v(0.0 - 1.3, 0.0, 0.0)
+    r[15] = v(1.1, 0.0, 0.0)
+    r[17] = v(1.1, 0.0, 0.0)
+    r[16] = v(0.3, 0.0, 0.0)
+    r[18] = v(0.3, 0.0, 0.0)
+    if clip == .Strike || clip == .Cast {
+        let k = std.f32.smoothstep(0.0, 0.35, t) * (1.0 - std.f32.smoothstep(0.75, 1.0, t))
+        let throw = std.f32.smoothstep(0.3, 0.45, t) * (1.0 - std.f32.smoothstep(0.75, 1.0, t))
+        r[1].x = 0.32 - 0.4 * k + throw * 0.75
+        r[13].x = 0.2 + throw * 0.3
+        r[2].x = 0.0 - 0.45 - throw * 0.35
+        r[14].x = 0.65 * throw
+        // The wings beat on through a strike.
+        let b = (t * 9.4).sin()
+        r[3].z = 0.2 + b * 0.5
+        r[5].z = 0.0 - 0.2 - b * 0.5
+        root.y = 0.0 - b * 0.2
+    }
+}

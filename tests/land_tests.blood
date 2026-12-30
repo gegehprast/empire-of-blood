@@ -1,0 +1,32 @@
+namespace empire.land_tests
+
+test "every land can be walked to from every other, on any map" (seed: u64) {
+    let g = empire.land.make(seed * 977 + 5)
+    let n = empire.land.SIZE
+    assert g.seats.len() == 16
+    let tight = Vec.filled<u8>(n * n, 0)
+    let home = g.seats[12]
+    let cost = empire.path.flood(n, g.wall, tight, [empire.path.cell(n, home.x, home.z).to_u32()])
+    for s in g.seats { assert cost[empire.path.cell(n, s.x, s.z)] != empire.path.FAR }
+    assert g.trees.len() > 1200
+    assert g.trees.len() < 6000
+}
+
+test "walking downhill on a field reaches its goal around a wall" {
+    let n: u64 = 24
+    let wall = Vec.filled<u8>(n * n, 0)
+    for z in 2..22 { wall[z * n + 12] = 1 }
+    let tight = Vec.filled<u8>(n * n, 0)
+    let goal = 12 * n + 18
+    let cost = empire.path.flood(n, wall, tight, [goal.to_u32()])
+    let here = 12 * n + 5
+    let steps: u64 = 0
+    while here != goal && steps < 200 {
+        here = empire.path.step(n, cost, wall, here)
+        assert wall[here] == 0
+        steps += 1
+    }
+    assert here == goal
+    assert steps > 20
+    assert !empire.path.clear(n, wall, 5.0, 12.0, 18.0, 12.0)
+}

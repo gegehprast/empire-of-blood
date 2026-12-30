@@ -1,0 +1,33 @@
+namespace empire.war_tests
+
+@tag("slow")
+test "rivals grow, claim land and fight without a player" {
+    let w = empire.sim.World.new(11, 1)
+    let start = std.perf.now_ns()
+    let worst: u64 = 0
+    for m in 0..24 {
+        for _ in 0..1200 {
+            let t = std.perf.now_ns()
+            empire.sim.tick(mut w)
+            worst = std.num.max(worst, std.perf.now_ns() - t)
+            w.events.clear()
+        }
+        let lands = ""
+        for l in w.lands { lands.push("${l.owner}") }
+        let line = "min ${m + 1} over ${w.over} lands $lands"
+        for s in 0..4 {
+            let q = w.sides[s]
+            let fight: u64 = 0
+            let work: u64 = 0
+            for u in w.units { if u.life == .Alive && u.owner == s { if empire.lore.unit(u.kind).works { work += 1 } else { fight += 1 } } }
+            line.push(" | s$s g${q.gold.to_u64()} w${q.wood.to_u64()} b${q.blood.to_u64()} pop${q.pop}/${q.room} work$work army$fight k${q.kills} l${q.losses} wv${q.mind.waves}")
+        }
+        let beasts: u64 = 0
+        for u in w.units { if u.life == .Alive && u.owner > 3 { beasts += 1 } }
+        if m % 3 == 2 { dbg("$line beasts $beasts") }
+    }
+    dbg("ns per tick ${(std.perf.now_ns() - start) / 28800} worst $worst")
+    let taken: u64 = 0
+    for l in w.lands { if l.owner > 0 && l.owner < 4 { taken += 1 } }
+    assert taken > 4
+}

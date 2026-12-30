@@ -1,0 +1,246 @@
+namespace empire.nature
+
+// Trees, rocks and what lies on the ground between them.
+
+@inline priv fn v(x: f32, y: f32, z: f32) -> empire.geo.V3 { empire.geo.v(x, y, z) }
+
+pub const OAK: u64 = 0
+pub const PINE: u64 = 1
+pub const SNOW_PINE: u64 = 2
+pub const DEAD: u64 = 3
+pub const ELDER: u64 = 4
+pub const ROCK: u64 = 5
+pub const CRAG: u64 = 6
+pub const GRASS: u64 = 7
+pub const GRAVES: u64 = 8
+pub const BONES: u64 = 9
+pub const KINDS: u64 = 10
+
+/// Loose leaf cards scattered over a ball, lit as if the ball were solid.
+pub fn foliage(mut g: empire.geo.Mesh, c: empire.geo.V3, r: f32, n: u64, size: f32, seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let base = g.col
+    for i in 0..n {
+        let y = 1.0 - 2.0 * (i.to_f32() + 0.5) / n.to_f32()
+        let a = i.to_f32() * 2.39996 + rng.unit_f32()
+        let s = (1.0 - y * y).sqrt()
+        let d = v(a.cos() * s, y, a.sin() * s)
+        let depth = rng.range_f32(0.72, 1.06)
+        let p = c.add(v(d.x * r * depth, d.y * r * depth * 0.85, d.z * r * depth))
+        let side = d.cross(v(rng.range_f32(-1.0, 1.0), rng.range_f32(-1.0, 1.0), rng.range_f32(-1.0, 1.0))).unit()
+        let up = side.cross(d.add(v(rng.range_f32(-0.6, 0.6), rng.range_f32(-0.6, 0.6), rng.range_f32(-0.6, 0.6)))).unit()
+        let k = size * rng.range_f32(0.7, 1.35)
+        // Leaves low and inside the crown see less sky.
+        let shade = std.f32.clamp(0.35 + (d.y + 1.0) * 0.3 + (depth - 0.72) * 0.9, 0.2, 1.0)
+        g.col = base.scale(rng.range_f32(0.72, 1.25))
+        let i0 = g.vert(p.sub(side.scale(k)).sub(up.scale(k * 0.8)), d, shade * 0.85)
+        let i1 = g.vert(p.add(side.scale(k * 0.9)).sub(up.scale(k * 0.9)), d, shade * 0.85)
+        let i2 = g.vert(p.add(side.scale(k * 0.7)).add(up.scale(k)), d, shade)
+        let i3 = g.vert(p.sub(side.scale(k * 0.8)).add(up.scale(k * 0.7)), d, shade)
+        g.face(i0, i1, i2)
+        g.face(i0, i2, i3)
+    }
+    g.col = base
+}
+
+pub fn thing(kind: u64) -> empire.geo.Mesh {
+    let g = empire.geo.Mesh.new()
+    match kind {
+        OAK => broadleaf(mut g, 0x37451F, 1.0)
+        PINE => pine(mut g, false)
+        SNOW_PINE => pine(mut g, true)
+        DEAD => dead(mut g)
+        ELDER => elder(mut g)
+        ROCK => rock(mut g, 0.62, 3, 5)
+        CRAG => rock(mut g, 1.75, 9, 7)
+        GRASS => grass(mut g)
+        GRAVES => graves(mut g)
+        _ => bones(mut g)
+    }
+    move g
+}
+
+priv fn trunk(mut g: empire.geo.Mesh, h: f32, r: f32, lean: f32) {
+    g.paint(0x3E2F20, empire.geo.BARK)
+    g.bar(v(0.0, 0.0 - 0.3, 0.0), v(0.0, 0.35, 0.0), r * 1.7, r, 8)
+    g.bar(v(0.0, 0.35, 0.0), v(lean, h, 0.0), r, r * 0.6, 8)
+    for i in 0..5 { let a = i.to_f32() * 1.26; g.bar(v(0.0, 0.25, 0.0), v(a.sin() * r * 3.2, 0.0 - 0.1, a.cos() * r * 3.2), r * 0.6, r * 0.2, 5) }
+}
+
+priv fn broadleaf(mut g: empire.geo.Mesh, leaf: u32, k: f32) {
+    trunk(mut g, 2.3 * k, 0.17 * k, 0.1)
+    let balls: [(f32, f32, f32, f32); 7] = [(0.1, 3.5, 0.0, 1.05), (0.85, 3.0, 0.25, 0.78), (0.0 - 0.75, 3.1, 0.2, 0.8), (0.1, 3.0, 0.85, 0.75), (0.0, 3.1, 0.0 - 0.8, 0.75), (0.35, 4.25, 0.1, 0.72), (0.0 - 0.45, 4.05, 0.0 - 0.25, 0.7)]
+    for i in 0..7 {
+        let b = balls[i]
+        g.paint(0x3E2F20, empire.geo.BARK)
+        g.bar(v(0.08, 1.7 * k, 0.0), v(b.0 * k, b.1 * k, b.2 * k), 0.09 * k, 0.03, 5)
+        g.paint(leaf, empire.geo.LEAF)
+        foliage(mut g, v(b.0 * k, b.1 * k, b.2 * k), b.3 * k, 70, 0.19 * k, i + 11)
+    }
+}
+
+priv fn pine(mut g: empire.geo.Mesh, snowy: bool) {
+    trunk(mut g, 4.9, 0.15, 0.0)
+    let rng = std.rand.seeded(if snowy { 5 } else { 9 })
+    for tier in 0..9 {
+        let t = tier.to_f32() / 8.0
+        let y = 1.0 + t * 3.9
+        let r = 1.45 * (1.0 - t * 0.84)
+        let n = 13 - tier
+        for i in 0..n {
+            let a = (i.to_f32() + rng.unit_f32() * 0.7) / n.to_f32() * 6.283
+            let len = r * rng.range_f32(0.82, 1.12)
+            let out = v(a.sin(), 0.0, a.cos())
+            let side = v(out.z, 0.0, 0.0 - out.x)
+            let droop = rng.range_f32(0.22, 0.42)
+            let root = v(0.0, y + 0.3, 0.0).add(out.scale(0.08))
+            let mid = v(0.0, y + 0.12, 0.0).add(out.scale(len * 0.55))
+            let tip = v(0.0, y - droop * len, 0.0).add(out.scale(len))
+            let w = 0.3 * r + 0.1
+            let n0 = out.scale(0.7).add(v(0.0, 0.7, 0.0))
+            g.paint(if tier % 2 == 0 { 0x22341F } else { 0x2A3C24 }, empire.geo.LEAF)
+            for s in [1.0f32, 0.0 - 1.0] {
+                let edge = mid.add(side.scale(w * s)).add(v(0.0, 0.0 - 0.14, 0.0))
+                let i0 = g.vert(root, n0, 0.4)
+                let i1 = g.vert(mid, n0, 0.75)
+                let i2 = g.vert(edge, n0, 0.7)
+                let i3 = g.vert(tip, n0, 1.0)
+                g.face(i0, i1, i2)
+                g.face(i1, i3, i2)
+                if snowy {
+                    g.paint(0x98A0AA, empire.geo.CLOTH)
+                    let lift = v(0.0, 0.035, 0.0)
+                    let j0 = g.vert(root.mix(mid, 0.4).add(lift), n0, 0.8)
+                    let j1 = g.vert(mid.add(lift), n0, 1.0)
+                    let j2 = g.vert(edge.mix(mid, 0.35).add(lift), n0, 0.95)
+                    let j3 = g.vert(tip.mix(mid, 0.25).add(lift), n0, 1.0)
+                    g.face(j0, j1, j2)
+                    g.face(j1, j3, j2)
+                    g.paint(0x22341F, empire.geo.LEAF)
+                }
+            }
+        }
+    }
+}
+
+priv fn branch(mut g: empire.geo.Mesh, mut rng: std.rand.Rng, a: empire.geo.V3, d: empire.geo.V3, len: f32, r: f32, depth: u64) {
+    let b = a.add(d.scale(len))
+    g.bar(a, b, r, r * 0.62, if depth > 1 { 7 } else { 4 })
+    if depth == 0 { return }
+    let n: u64 = if depth > 2 { 3 } else { 2 }
+    for _ in 0..n {
+        let turn = v(rng.range_f32(-0.85, 0.85), rng.range_f32(-0.2, 0.55), rng.range_f32(-0.85, 0.85))
+        let from = a.mix(b, rng.range_f32(0.7, 1.0))
+        let size = len * rng.range_f32(0.55, 0.8)
+        branch(mut g, mut rng, from, d.add(turn).unit(), size, r * 0.58, depth - 1)
+    }
+}
+
+priv fn dead(mut g: empire.geo.Mesh) {
+    let rng = std.rand.seeded(41)
+    trunk(mut g, 1.3, 0.2, 0.12)
+    g.paint(0x2E2622, empire.geo.BARK)
+    branch(mut g, mut rng, v(0.12, 1.25, 0.0), v(0.1, 1.0, 0.05).unit(), 1.15, 0.13, 4)
+}
+
+/// The silver-barked giants of the elven woods.
+priv fn elder(mut g: empire.geo.Mesh) {
+    g.paint(0x625D52, empire.geo.BARK)
+    g.bar(v(0.0, 0.0 - 0.3, 0.0), v(0.0, 0.5, 0.0), 0.42, 0.24, 9)
+    g.bar(v(0.0, 0.5, 0.0), v(0.15, 3.6, 0.0), 0.24, 0.15, 9)
+    for i in 0..6 { let a = i.to_f32() * 1.05; g.bar(v(0.0, 0.35, 0.0), v(a.sin() * 0.85, 0.0 - 0.1, a.cos() * 0.85), 0.13, 0.04, 5) }
+    let balls: [(f32, f32, f32, f32); 8] = [(0.15, 5.2, 0.0, 1.1), (1.15, 4.3, 0.2, 0.85), (0.0 - 1.0, 4.4, 0.3, 0.9), (0.2, 4.2, 1.1, 0.85), (0.0, 4.5, 0.0 - 1.1, 0.85), (0.7, 5.7, 0.4, 0.7), (0.0 - 0.6, 5.7, 0.0 - 0.4, 0.75), (0.0 - 0.1, 3.9, 0.1, 0.8)]
+    for i in 0..8 {
+        let b = balls[i]
+        g.paint(0x625D52, empire.geo.BARK)
+        g.bar(v(0.1, 2.9, 0.0), v(b.0, b.1, b.2), 0.1, 0.03, 5)
+        g.paint(if i % 3 == 0 { 0x565428 } else { 0x3C4C2A }, empire.geo.LEAF)
+        foliage(mut g, v(b.0, b.1, b.2), b.3, 75, 0.2, i + 31)
+    }
+}
+
+priv fn rock(mut g: empire.geo.Mesh, size: f32, seed: u64, n: u64) {
+    let rng = std.rand.seeded(seed)
+    // Split slabs leaning on each other read as rock; round lumps read as dough.
+    for i in 0..n {
+        let k = size * rng.range_f32(0.45, 1.0) * (if i == 0 { 1.15 } else { 0.8 })
+        let a = i.to_f32() * 2.4
+        let far = if i == 0 { 0.0 } else { size * 0.62 }
+        g.at(empire.geo.shift(v(a.sin() * far, 0.0 - k * 0.3, a.cos() * far)).times(empire.geo.turn(v(rng.range_f32(-0.35, 0.35), rng.range_f32(0.0, 3.0), rng.range_f32(-0.35, 0.35)))))
+        g.paint(if i % 2 == 0 { 0x68645E } else { 0x5A5753 }, empire.geo.ROCK)
+        let h = k * rng.range_f32(1.0, 1.7)
+        g.block(0.0, 0.0, 0.0, k * 1.15, h * 0.7, k * 0.95, 0.88)
+        g.block(k * 0.05, h * 0.7, 0.0, k * 1.0, h * 0.3, k * 0.82, 0.55)
+    }
+    g.home()
+}
+
+priv fn grass(mut g: empire.geo.Mesh) {
+    let rng = std.rand.seeded(77)
+    for _ in 0..34 {
+        let a = rng.range_f32(0.0, 6.283)
+        let d = rng.unit_f32().sqrt() * 0.75
+        let p = v(a.sin() * d, 0.0 - 0.03, a.cos() * d)
+        let h = rng.range_f32(0.16, 0.42)
+        let lean = v(rng.range_f32(-0.16, 0.16), h, rng.range_f32(-0.16, 0.16))
+        let s = v(rng.range_f32(-1.0, 1.0), 0.0, rng.range_f32(-1.0, 1.0)).unit().scale(0.02)
+        g.paint(if rng.below(3) == 0 { 0x75703C } else { 0x55602F }, empire.geo.LEAF)
+        let n = v(0.0, 1.0, 0.0)
+        let i0 = g.vert(p.sub(s), n, 0.35)
+        let i1 = g.vert(p.add(s), n, 0.35)
+        let i2 = g.vert(p.add(lean), n, 1.0)
+        g.face(i0, i1, i2)
+    }
+}
+
+priv fn graves(mut g: empire.geo.Mesh) {
+    let stones: [(f32, f32, f32, f32); 4] = [(0.0 - 0.6, 0.0 - 0.2, 0.1, 0.12), (0.3, 0.15, 0.0 - 0.15, 0.0 - 0.1), (0.95, 0.0 - 0.35, 0.2, 0.05), (0.0 - 0.2, 0.75, 0.05, 0.16)]
+    for i in 0..4 {
+        let s = stones[i]
+        g.at(empire.geo.shift(v(s.0, 0.0 - 0.08, s.1)).times(empire.geo.turn(v(s.3, s.2, s.2 * 0.5))))
+        g.paint(0x57555A, empire.geo.ROCK)
+        if i == 1 {
+            g.block(0.0, 0.0, 0.0, 0.13, 1.0, 0.11, 0.9)
+            g.block(0.0, 0.58, 0.0, 0.55, 0.13, 0.1, 1.0)
+        } else {
+            g.block(0.0, 0.0, 0.0, 0.45, 0.6, 0.12, 0.96)
+            g.block(0.0, 0.6, 0.0, 0.43, 0.16, 0.115, 0.5)
+        }
+        g.paint(0x2A211B, empire.geo.BARK)
+        g.block(0.0, 0.02, 0.5, 0.5, 0.12, 0.85, 0.7)
+    }
+    g.home()
+}
+
+priv fn bones(mut g: empire.geo.Mesh) {
+    g.paint(0xB9AE96, empire.geo.SKIN)
+    for i in 0..6 {
+        let z = i.to_f32() * 0.22 - 0.55
+        let k = 1.0 - (i.to_f32() - 2.5).abs() * 0.12
+        for s in [1.0f32, 0.0 - 1.0] {
+            g.bar(v(0.0, 0.04, z), v(0.36 * s * k, 0.22, z + 0.03), 0.032, 0.03, 5)
+            g.bar(v(0.36 * s * k, 0.22, z + 0.03), v(0.26 * s * k, 0.58 * k, z + 0.06), 0.03, 0.008, 5)
+        }
+    }
+    g.bar(v(0.0, 0.05, 0.0 - 0.65), v(0.0, 0.05, 0.75), 0.05, 0.05, 6)
+    g.ball(v(0.05, 0.13, 0.98), 0.14)
+    g.lump(v(0.05, 0.09, 1.08), v(0.05, 0.07, 1.2), 0.08, 0.06, v(1.0, 0.8, 1.0), 0.05)
+    g.sculpt(0.035)
+}
+
+/// An arrow (thin) or a crossbow bolt, pointing along +z.
+pub fn shaft(heavy: bool) -> empire.geo.Mesh {
+    let g = empire.geo.Mesh.new()
+    let k: f32 = if heavy { 1.5 } else { 1.0 }
+    let half: f32 = if heavy { 0.35 } else { 0.55 }
+    g.paint(0x6A5034, empire.geo.WOOD)
+    g.bar(v(0.0, 0.0, 0.0 - half), v(0.0, 0.0, half), 0.022 * k, 0.022 * k, 5)
+    g.paint(0x8A8C92, empire.geo.METAL)
+    g.bar(v(0.0, 0.0, half), v(0.0, 0.0, half + 0.18), 0.055 * k, 0.002, 5)
+    g.paint(0xA8A294, empire.geo.CLOTH)
+    for i in 0..3 {
+        let (s, c) = (i.to_f32() * 2.094).sin_cos()
+        g.quad(v(0.0, 0.0, 0.0 - half), v(s * 0.08 * k, c * 0.08 * k, 0.0 - half - 0.05), v(s * 0.08 * k, c * 0.08 * k, 0.2 - half), v(0.0, 0.0, 0.28 - half))
+    }
+    g
+}

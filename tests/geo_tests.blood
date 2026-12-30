@@ -1,0 +1,33 @@
+namespace empire.geo_tests
+
+test "a sculpted ball is closed, round and faces outward" {
+    let g = empire.geo.Mesh.new()
+    g.ball(empire.geo.v(0.0, 1.0, 0.0), 0.5)
+    g.sculpt(0.05)
+    assert g.count() > 500
+    let far: f32 = 0.0
+    for i in 0..g.count() {
+        let o = i * empire.geo.STRIDE
+        let p = empire.geo.v(g.verts[o], g.verts[o + 1] - 1.0, g.verts[o + 2])
+        let n = empire.geo.v(g.verts[o + 3], g.verts[o + 4], g.verts[o + 5])
+        far = std.f32.max(far, (p.size() - 0.5).abs())
+        assert p.dot(n) > 0.4
+    }
+    assert far < 0.02
+    // Every edge of a closed surface belongs to exactly two triangles.
+    let edges = Map.new<(u32, u32), u32>()
+    for t in 0..g.ids.len() / 3 {
+        for k in 0..3 {
+            let (a, b) = (g.ids[t * 3 + k], g.ids[t * 3 + (k + 1) % 3])
+            let key = (std.num.min(a, b), std.num.max(a, b))
+            edges.insert(key, (edges.get(key) ?? 0) + 1)
+        }
+    }
+    for n in edges.values() { assert n == 2 }
+}
+
+test "turning a quarter about y sends +z to +x" {
+    let p = empire.geo.turn(empire.geo.v(0.0, empire.geo.PI / 2.0, 0.0)).apply(empire.geo.v(0.0, 0.0, 1.0))
+    assert (p.x - 1.0).abs() < 0.001
+    assert p.z.abs() < 0.001
+}

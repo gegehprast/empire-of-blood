@@ -1,0 +1,66 @@
+namespace empire.table_tests
+
+priv fn begin() -> empire.table.Table {
+    let rigs: Vec<empire.figures.Rig> = []
+    for k in 0..22 { rigs.push(empire.figures.figure(k).rig.clone()) }
+    empire.table.Table.new(7, 1, rigs)
+}
+/// A ray straight down on a spot.
+priv fn above(x: f32, z: f32) -> empire.table.Ray { empire.table.Ray { ox: x, oy: 40.0, oz: z + 0.004, dx: 0.0, dy: 0.0 - 1.0, dz: 0.0001 } }
+
+test "the player can work, build, train and read it all on the panel" {
+    let t = begin()
+    // Thralls to the mine.
+    empire.table.group(mut t, 11, false)
+    assert t.picked.len() == 1
+    let mine: u64 = 999
+    let near: f32 = 9999.0
+    let home = t.w.lands[12]
+    for i in 0..t.w.houses.len() { let h = t.w.houses[i]; let d = (h.x - home.x).hypot(h.z - home.z); if h.kind == empire.lore.MINE && d < near { near = d; mine = i } }
+    let (mx, mz) = (t.w.houses[mine].x, t.w.houses[mine].z)
+    assert empire.table.hover(mut t, above(mx, mz)) == 3
+    empire.table.command(mut t)
+    let i = empire.table.hands(t)[0]
+    assert t.w.units[i].order == .Gather
+    // A crypt.
+    empire.table.press(mut t, 200 + empire.lore.CRYPT)
+    assert t.mode != .None
+    let placed = false
+    for k in 0..400 {
+        let (x, z) = (home.x + (k % 20).to_f32() - 10.0, home.z + 5.0 + (k / 20).to_f32())
+        if empire.table.hover(mut t, above(x, z)) == 5 { placed = empire.table.spend(mut t, false); break }
+    }
+    assert placed && t.mode == .None
+    // The Citadel trains.
+    let k: u64 = 0
+    for j in 0..t.w.houses.len() { if t.w.houses[j].kind == empire.lore.CITADEL { k = j } }
+    t.picked = [empire.sim.Mark.House(empire.sim.ref_house(t.w, k))]
+    empire.table.press(mut t, 100 + empire.lore.THRALL)
+    let p = empire.table.panel(mut t)
+    let text = std.json.encode(p)
+    assert text.contains("\"queue\":[0]")
+}
+
+test "frames hold whole rows and valid numbers through a day of play" {
+    let t = begin()
+    for f in 0..700 {
+        for _ in 0..8 {
+            empire.sim.tick(mut t.w)
+            let events = std.mem.take(mut t.w.events)
+            for e in events { empire.scene.show(mut t.scene, t.w, e); empire.table.hear(mut t, e) }
+        }
+        let c = t.w.lands[(f / 50) % 16]
+        if f % 10 != 0 { continue }
+        empire.scene.frame(mut t.scene, t.w, t.picked, t.mode, 0, 0.0, 0.0, 0.05, 0.5, empire.scene.Window { x0: c.x - 25.0, z0: c.z - 20.0, x1: c.x + 25.0, z1: c.z + 20.0 })
+        assert t.scene.inst.len() % 16 == 0 && t.scene.poses.len() % 240 == 0 && t.scene.sparks.len() % 12 == 0 && t.scene.marks.len() % 12 == 0
+        for q in t.scene.inst { assert !q.is_nan() }
+        for q in t.scene.poses { assert !q.is_nan() }
+        for q in t.scene.sparks { assert !q.is_nan() }
+        t.scene.cues.clear()
+    }
+    let map = Vec.filled<u8>(192 * 192 * 4, 0)
+    empire.scene.chart(mut t.scene, t.w, mut map)
+    let lit: u64 = 0
+    for i in 0..192 * 192 { if map[i * 4] > 40 { lit += 1 } }
+    assert lit > 500
+}

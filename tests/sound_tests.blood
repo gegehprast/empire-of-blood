@@ -1,0 +1,43 @@
+namespace empire.sound_tests
+
+priv fn loudest(b: [f32]) -> f32 { let m: f32 = 0.0; for x in b { if x.is_nan() { return 99.0 }; m = std.f32.max(m, x.abs()) }; m }
+
+test "every effect is heard, whole and unclipped" {
+    for id in 0..empire.sound.COUNT {
+        let buf = Vec.filled<f32>((empire.sound.length(id) * 8000.0).to_u64(), 0.0)
+        empire.sound.shot(id, 8000.0, mut buf)
+        let m = loudest(buf)
+        assert m > 0.05 && m <= 1.0
+    }
+}
+
+test "every piece is written in range and in time" {
+    for which in 0..6 {
+        let s = empire.organ.score(which)
+        assert s.pipes.len() > 20
+        for p in s.pipes {
+            assert p.note >= 24.0 && p.note <= 100.0
+            assert p.at >= 0.0 && p.at < s.end && p.len > 0.0
+        }
+    }
+}
+
+test "a rendered piece sounds the pitch it was written in" {
+    // Defeat opens on G4 with G3 below; look for G4 (392 Hz) against G#4.
+    let rate: f32 = 8000.0
+    let n = (empire.organ.seconds(5) * rate).to_u64()
+    let left = Vec.filled<f32>(n, 0.0)
+    let right = Vec.filled<f32>(n, 0.0)
+    empire.organ.render(5, rate, mut left, mut right)
+    assert loudest(left) > 0.3 && loudest(left) < 0.95
+    assert loudest(right) > 0.3 && loudest(right) < 0.95
+    let power = [0.0f32, 0.0]
+    let tones: [f32; 2] = [392.0, 415.3]
+    for k in 0..2 {
+        let a: f32 = 0.0
+        let b: f32 = 0.0
+        for i in 2000..12000 { let (s, c) = (i.to_f32() / rate * tones[k] * 6.2831853).sin_cos(); a += left[i] * s; b += left[i] * c }
+        power[k] = a.hypot(b)
+    }
+    assert power[0] > power[1] * 6.0
+}

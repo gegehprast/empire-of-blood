@@ -1,0 +1,723 @@
+namespace empire.masonry
+
+// The buildings. Each stands on y = 0, centred, its door toward +z.
+
+@inline priv fn v(x: f32, y: f32, z: f32) -> empire.geo.V3 { empire.geo.v(x, y, z) }
+
+priv const RED: u32 = 0xFF2A14
+priv const WARM: u32 = 0xFFA048
+priv const PALE: u32 = 0x9CD8FF
+priv const DOOR: u32 = 0x1A120E
+priv const HALF: f32 = 1.5707963
+
+pub fn building(kind: u64) -> empire.geo.Mesh {
+    let g = empire.geo.Mesh.new()
+    match kind {
+        0 => citadel(mut g)
+        1 => crypt(mut g)
+        2 => blood_hall(mut g)
+        3 => blood_spire(mut g)
+        4 => sanctum(mut g)
+        5 => keep(mut g)
+        6 => cottage(mut g)
+        7 => garrison(mut g)
+        8 => watchtower(mut g)
+        9 => tree_hall(mut g)
+        10 => bower(mut g)
+        11 => lodge(mut g)
+        12 => moon_tower(mut g)
+        13 => mountain_hall(mut g)
+        14 => burrow(mut g)
+        15 => forge(mut g)
+        16 => bastion(mut g)
+        17 => altar(mut g)
+        18 => mine(mut g)
+        19 => troll_den(mut g)
+        20 => wolf_den(mut g)
+        _ => dragon_nest(mut g)
+    }
+    move g
+}
+
+/// A flag on a pole, dyed in the owner's colour.
+priv fn flag(mut g: empire.geo.Mesh, x: f32, y: f32, z: f32, h: f32) {
+    g.paint(0x3A2C20, empire.geo.WOOD)
+    g.bar(v(x, y, z), v(x, y + h, z), 0.045, 0.03, 6)
+    g.paint(0xFFFFFF, empire.geo.BANNER)
+    let w = h * 0.55
+    for i in 0..4 {
+        let (a, b) = (i.to_f32() / 4.0, (i + 1).to_f32() / 4.0)
+        let (wa, wb) = ((a * 5.0).sin() * 0.12, (b * 5.0).sin() * 0.12)
+        g.quad(v(x + a * w, y + h * (0.6 + a * 0.12), z + wa), v(x + b * w, y + h * (0.6 + b * 0.12), z + wb), v(x + b * w, y + h * (0.98 - b * 0.12), z + wb), v(x + a * w, y + h * (0.98 - a * 0.12), z + wa))
+    }
+}
+
+/// A long hanging banner on a wall facing `face`.
+priv fn drape(mut g: empire.geo.Mesh, x: f32, y: f32, z: f32, w: f32, h: f32, face: f32) {
+    let old = g.m
+    g.m = old.times(empire.geo.shift(v(x, y, z))).times(empire.geo.turn(v(0.0, face, 0.0)))
+    g.paint(0xFFFFFF, empire.geo.BANNER)
+    g.quad_shaded(v(0.0 - w * 0.5, 0.0 - h, 0.09), v(0.0, 0.0 - h * 1.15, 0.1), v(0.0, 0.0, 0.05), v(0.0 - w * 0.5, 0.0, 0.05), 0.7, 1.0)
+    g.quad_shaded(v(0.0, 0.0 - h * 1.15, 0.1), v(w * 0.5, 0.0 - h, 0.09), v(w * 0.5, 0.0, 0.05), v(0.0, 0.0, 0.05), 0.7, 1.0)
+    g.paint(0x9A7B42, empire.geo.METAL)
+    g.bar(v(0.0 - w * 0.6, 0.0, 0.07), v(w * 0.6, 0.0, 0.07), 0.035, 0.035, 5)
+    g.m = old
+}
+
+priv fn torch(mut g: empire.geo.Mesh, x: f32, y: f32, z: f32, glow: u32) {
+    g.paint(0x2A2422, empire.geo.METAL)
+    g.bar(v(x, y - 0.3, z), v(x, y, z + 0.08), 0.035, 0.07, 6)
+    g.paint(glow, empire.geo.GLOW)
+    g.bar(v(x, y, z + 0.08), v(x, y + 0.26, z + 0.08), 0.075, 0.005, 6)
+}
+
+/// A slim gothic turret with a steep slate cap.
+priv fn turret(mut g: empire.geo.Mesh, x: f32, y: f32, z: f32, r: f32, h: f32, cap: f32, wall: u32, slate: u32, glow: u32) {
+    g.paint(wall, empire.geo.STONE)
+    g.drum(x, y, z, r * 1.08, r, h, 8, false)
+    g.drum(x, y + h, z, r * 1.25, r * 1.25, 0.16, 8, false)
+    g.drum(x, y + h - 0.2, z, r, r * 1.25, 0.2, 8, false)
+    g.paint(slate, empire.geo.TILE)
+    g.drum(x, y + h + 0.16, z, r * 1.32, r * 0.62, cap * 0.38, 8, false)
+    g.drum(x, y + h + 0.16 + cap * 0.38, z, r * 0.62, 0.01, cap * 0.62, 8, false)
+    g.paint(0x8A6A34, empire.geo.METAL)
+    g.bar(v(x, y + h + cap * 0.97, z), v(x, y + h + cap * 1.2 + 0.2, z), 0.03, 0.004, 5)
+    for i in 0..4 {
+        let a = i.to_f32() * HALF
+        g.lancet(x + a.sin() * r * 0.95, y + h * 0.72, z + a.cos() * r * 0.95, r * 0.4, r * 0.95, a, glow, wall)
+    }
+}
+
+/// Stepped stone braces along a wall.
+priv fn buttress(mut g: empire.geo.Mesh, x: f32, z: f32, h: f32, dx: f32, dz: f32) {
+    g.block(x + dx * 0.25, 0.0, z + dz * 0.25, 0.34 + dx.abs() * 0.35, h * 0.55, 0.34 + dz.abs() * 0.35, 0.94)
+    g.block(x + dx * 0.12, h * 0.55, z + dz * 0.12, 0.28 + dx.abs() * 0.15, h * 0.35, 0.28 + dz.abs() * 0.15, 0.8)
+    g.drum(x + dx * 0.12, h * 0.9, z + dz * 0.12, 0.17, 0.01, 0.55, 4, false)
+}
+
+// ---------- vampires ----------
+
+priv const BASALT: u32 = 0x423C42
+priv const SLATE: u32 = 0x241C24
+
+priv fn citadel(mut g: empire.geo.Mesh) {
+    g.paint(BASALT, empire.geo.STONE)
+    g.block(0.0, 0.0 - 0.6, 0.0, 9.6, 1.1, 9.6, 0.95)
+    // Steps to the door.
+    for i in 0..4 { let k = i.to_f32(); g.block(0.0, 0.0 - 0.1, 4.55 + (3.0 - k) * 0.3, 2.8, 0.2 + k * 0.13, 0.4, 1.0) }
+    // Nave.
+    g.block(0.0, 0.5, 0.4, 4.4, 4.2, 6.6, 0.98)
+    g.m = empire.geo.shift(v(0.0, 4.7, 0.4)).times(empire.geo.turn(v(0.0, HALF, 0.0)))
+    g.paint(SLATE, empire.geo.TILE)
+    g.roof(0.0, 0.0, 0.0, 6.9, 3.3, 4.9, BASALT)
+    g.home()
+    // Great keep behind, with its crown of spires.
+    g.paint(BASALT, empire.geo.STONE)
+    g.block(0.0, 0.5, 0.0 - 2.4, 4.6, 7.2, 3.9, 0.94)
+    g.crenels(0.0, 7.7, 0.0 - 2.4, 4.3, 3.6, 5, 0.42)
+    turret(mut g, 0.0, 7.5, 0.0 - 2.4, 1.15, 2.9, 4.6, BASALT, SLATE, RED)
+    for s in [1.0f32, 0.0 - 1.0] {
+        turret(mut g, 3.7 * s, 0.4, 3.6, 0.95, 5.2, 3.4, BASALT, SLATE, RED)
+        turret(mut g, 3.8 * s, 0.4, 0.0 - 3.8, 1.05, 6.8, 4.0, BASALT, SLATE, RED)
+        turret(mut g, 2.05 * s, 7.4, 0.0 - 0.9, 0.42, 1.2, 2.0, BASALT, SLATE, RED)
+        turret(mut g, 2.05 * s, 7.4, 0.0 - 4.0, 0.42, 1.2, 2.0, BASALT, SLATE, RED)
+        g.paint(BASALT, empire.geo.STONE)
+        // Curtain wall between the towers.
+        g.block(3.95 * s, 0.4, 0.0, 0.7, 2.7, 6.4, 0.95)
+        for i in 0..6 { g.block(3.95 * s, 3.1, i.to_f32() * 1.05 - 2.6, 0.62, 0.45, 0.5, 0.92) }
+        for i in 0..3 {
+            let z = 3.0 - i.to_f32() * 1.7
+            buttress(mut g, 2.25 * s, z, 4.6, s, 0.0)
+            g.lancet(2.22 * s, 1.7, z - 0.85, 0.7, 2.3, HALF * s, RED, BASALT)
+        }
+        g.lancet(1.45 * s, 4.1, 0.0 - 0.52, 0.6, 1.9, 0.0, RED, BASALT)
+        drape(mut g, 1.6 * s, 4.3, 3.72, 0.62, 2.5, 0.0)
+        torch(mut g, 1.02 * s, 1.75, 3.78, 0xFF5020)
+    }
+    g.paint(BASALT, empire.geo.STONE)
+    g.block(0.0, 0.5, 3.9, 2.0, 2.7, 0.5, 0.9)
+    g.lancet(0.0, 0.5, 4.13, 1.25, 2.2, 0.0, DOOR, 0x5A525A)
+    // Rose window.
+    g.paint(RED, empire.geo.GLOW)
+    g.bar(v(0.0, 4.35, 3.66), v(0.0, 4.35, 3.74), 0.78, 0.76, 16)
+    for i in 0..16 { let a = i.to_f32() * 0.3927; g.tri(v(0.0, 4.35, 3.745), v(a.sin() * 0.77, 4.35 + a.cos() * 0.77, 3.745), v((a + 0.3927).sin() * 0.77, 4.35 + (a + 0.3927).cos() * 0.77, 3.745)) }
+    g.paint(0x5A525A, empire.geo.STONE)
+    for i in 0..8 {
+        let a = i.to_f32() * 0.7854
+        g.bar(v(0.0, 4.35, 3.78), v(a.sin() * 0.78, 4.35 + a.cos() * 0.78, 3.78), 0.04, 0.05, 4)
+        g.bar(v(a.sin() * 0.8, 4.35 + a.cos() * 0.8, 3.76), v((a + 0.7854).sin() * 0.8, 4.35 + (a + 0.7854).cos() * 0.8, 3.76), 0.09, 0.09, 5)
+    }
+    g.lancet(0.0, 8.6, 0.0 - 1.2, 0.6, 1.6, 0.0, RED, BASALT)
+}
+
+priv fn crypt(mut g: empire.geo.Mesh) {
+    g.paint(BASALT, empire.geo.STONE)
+    g.block(0.0, 0.0 - 0.3, 0.0, 3.5, 0.55, 3.5, 0.95)
+    g.block(0.0, 0.25, 0.0 - 0.2, 2.4, 1.5, 2.6, 0.97)
+    g.m = empire.geo.shift(v(0.0, 1.75, 0.0 - 0.1)).times(empire.geo.turn(v(0.0, HALF, 0.0)))
+    g.paint(SLATE, empire.geo.TILE)
+    g.roof(0.0, 0.0, 0.0, 3.1, 1.35, 2.8, BASALT)
+    g.home()
+    g.lancet(0.0, 0.25, 1.12, 0.8, 1.35, 0.0, DOOR, 0x5A525A)
+    for s in [1.0f32, 0.0 - 1.0] {
+        g.paint(0x565058, empire.geo.STONE)
+        g.drum(0.95 * s, 0.25, 1.35, 0.15, 0.12, 1.55, 8, true)
+        g.lancet(1.19 * s, 0.75, 0.0 - 0.2, 0.35, 0.8, HALF * s, RED, BASALT)
+        // Iron fence.
+        g.paint(0x1E1C1E, empire.geo.METAL)
+        for i in 0..7 { let z = i.to_f32() * 0.5 - 1.5; g.bar(v(1.68 * s, 0.1, z), v(1.68 * s, 0.95, z), 0.025, 0.004, 4) }
+        g.bar(v(1.68 * s, 0.7, 0.0 - 1.5), v(1.68 * s, 0.7, 1.5), 0.018, 0.018, 4)
+    }
+    g.paint(0x565058, empire.geo.STONE)
+    g.block(0.0, 1.72, 1.3, 2.2, 0.16, 0.45, 1.0)
+    g.block(0.0, 3.0, 1.3, 0.09, 0.62, 0.09, 1.0)
+    g.block(0.0, 3.3, 1.3, 0.36, 0.09, 0.09, 1.0)
+    drape(mut g, 0.0, 2.75, 1.42, 0.4, 0.75, 0.0)
+}
+
+priv fn blood_hall(mut g: empire.geo.Mesh) {
+    g.paint(BASALT, empire.geo.STONE)
+    g.block(0.0, 0.0 - 0.4, 0.0, 6.6, 0.7, 5.4, 0.97)
+    g.block(0.0, 0.3, 0.0 - 0.3, 5.0, 2.7, 3.6, 0.97)
+    g.paint(SLATE, empire.geo.TILE)
+    g.roof(0.0, 3.0, 0.0 - 0.3, 5.5, 2.4, 4.1, BASALT)
+    turret(mut g, 2.7, 0.2, 1.5, 0.8, 4.6, 2.9, BASALT, SLATE, RED)
+    turret(mut g, 0.0 - 2.7, 0.2, 1.5, 0.7, 3.4, 2.3, BASALT, SLATE, RED)
+    g.paint(BASALT, empire.geo.STONE)
+    g.block(0.0, 0.3, 1.7, 2.0, 2.9, 0.9, 0.92)
+    g.lancet(0.0, 0.3, 2.1, 1.2, 2.2, 0.0, DOOR, 0x5A525A)
+    for s in [1.0f32, 0.0 - 1.0] {
+        g.lancet(1.5 * s, 1.0, 1.49, 0.5, 1.5, 0.0, RED, BASALT)
+        torch(mut g, 0.85 * s, 1.75, 2.14, 0xFF5020)
+        g.paint(BASALT, empire.geo.STONE)
+        buttress(mut g, 2.45 * s, 0.0 - 1.4, 3.0, s, 0.0)
+    }
+    drape(mut g, 0.0, 4.6, 1.1, 0.8, 1.2, 0.0)
+    // Practice stakes and a rack of blades.
+    g.paint(0x3A2A1C, empire.geo.WOOD)
+    for i in 0..3 { let x = i.to_f32() * 0.5 - 2.4; g.bar(v(x, 0.2, 2.3), v(x + 0.05, 1.5, 2.35), 0.07, 0.01, 6) }
+    flag(mut g, 0.0, 5.2, 0.0 - 0.3, 1.7)
+}
+
+priv fn blood_spire(mut g: empire.geo.Mesh) {
+    g.paint(BASALT, empire.geo.STONE)
+    g.drum(0.0, 0.0 - 0.3, 0.0, 1.55, 1.3, 0.8, 8, false)
+    g.drum(0.0, 0.5, 0.0, 1.05, 0.72, 4.6, 8, false)
+    for i in 0..4 {
+        let a = i.to_f32() * HALF + 0.785
+        let (x, z) = (a.sin(), a.cos())
+        g.bar(v(x * 1.35, 0.3, z * 1.35), v(x * 0.75, 3.6, z * 0.75), 0.17, 0.12, 5)
+        // Claws cradling the stone.
+        g.bar(v(x * 0.75, 5.0, z * 0.75), v(x * 1.15, 6.0, z * 1.15), 0.17, 0.11, 5)
+        g.bar(v(x * 1.15, 6.0, z * 1.15), v(x * 0.35, 7.4, z * 0.35), 0.11, 0.01, 5)
+    }
+    g.drum(0.0, 5.1, 0.0, 0.75, 1.0, 0.35, 8, false)
+    g.paint(0xFF1408, empire.geo.GLOW)
+    g.drum(0.0, 5.55, 0.0, 0.05, 0.42, 0.55, 6, false)
+    g.drum(0.0, 6.1, 0.0, 0.42, 0.02, 0.9, 6, false)
+    for i in 0..4 { let a = i.to_f32() * HALF; g.lancet(a.sin() * 0.88, 2.4, a.cos() * 0.88, 0.28, 0.95, a, RED, BASALT) }
+    drape(mut g, 0.0, 4.6, 0.7, 0.42, 1.5, 0.0)
+}
+
+priv fn sanctum(mut g: empire.geo.Mesh) {
+    g.paint(BASALT, empire.geo.STONE)
+    g.drum(0.0, 0.0 - 0.4, 0.0, 3.2, 3.0, 0.7, 12, false)
+    g.drum(0.0, 0.3, 0.0, 2.3, 2.2, 2.7, 8, false)
+    g.drum(0.0, 3.0, 0.0, 2.45, 2.45, 0.2, 8, false)
+    g.paint(SLATE, empire.geo.TILE)
+    g.drum(0.0, 3.2, 0.0, 2.5, 1.25, 1.2, 8, false)
+    turret(mut g, 0.0, 4.2, 0.0, 0.95, 1.5, 3.3, BASALT, SLATE, 0xD040FF)
+    for i in 0..8 {
+        let a = i.to_f32() * 0.7854
+        g.paint(BASALT, empire.geo.STONE)
+        let (x, z) = ((a + 0.3927).sin(), (a + 0.3927).cos())
+        g.bar(v(x * 2.95, 0.2, z * 2.95), v(x * 2.75, 2.4, z * 2.75), 0.2, 0.16, 5)
+        g.bar(v(x * 2.75, 2.4, z * 2.75), v(x * 2.1, 3.3, z * 2.1), 0.12, 0.1, 4)
+        g.drum(x * 2.75, 2.4, z * 2.75, 0.2, 0.01, 0.9, 4, false)
+        if i == 0 { g.lancet(0.0, 0.3, 2.12, 1.1, 2.1, 0.0, DOOR, 0x5A525A) } else { g.lancet(a.sin() * 2.1, 0.9, a.cos() * 2.1, 0.6, 1.7, a, 0xD040FF, BASALT) }
+    }
+    // A basin of blood before the door.
+    g.paint(0x565058, empire.geo.STONE)
+    g.drum(1.5, 0.2, 2.55, 0.25, 0.5, 0.65, 10, true)
+    g.paint(0xB00A10, empire.geo.GEM)
+    g.drum(1.5, 0.86, 2.55, 0.42, 0.42, 0.02, 10, true)
+    drape(mut g, 0.0, 3.1, 2.3, 0.55, 0.8, 0.0)
+}
+
+// ---------- humans ----------
+
+priv const ASHLAR: u32 = 0x8F8675
+priv const PLASTER: u32 = 0xA99C82
+priv const BEAM: u32 = 0x3A2818
+priv const CLAY: u32 = 0x5A3A2E
+
+priv fn round_tower(mut g: empire.geo.Mesh, x: f32, z: f32, r: f32, h: f32, cap: f32) {
+    g.paint(ASHLAR, empire.geo.STONE)
+    g.drum(x, 0.0 - 0.2, z, r * 1.12, r, h, 14, true)
+    g.drum(x, h - 0.45, z, r, r * 1.18, 0.25, 14, true)
+    g.drum(x, h - 0.2, z, r * 1.18, r * 1.18, 0.35, 14, true)
+    g.ring(x, h + 0.15, z, r * 1.05, 9, 0.34)
+    if cap > 0.0 {
+        g.paint(CLAY, empire.geo.TILE)
+        g.drum(x, h + 0.3, z, r * 1.0, 0.01, cap, 14, true)
+    }
+    for i in 0..4 { let a = i.to_f32() * HALF; g.lancet(x + a.sin() * r, h * 0.62, z + a.cos() * r, 0.2, 0.75, a, WARM, ASHLAR) }
+}
+
+priv fn keep(mut g: empire.geo.Mesh) {
+    g.paint(ASHLAR, empire.geo.STONE)
+    g.block(0.0, 0.0 - 0.4, 0.0, 9.4, 0.7, 9.4, 0.98)
+    g.block(0.0, 0.3, 0.0 - 0.8, 5.0, 5.8, 4.6, 0.97)
+    g.crenels(0.0, 6.1, 0.0 - 0.8, 4.8, 4.4, 6, 0.44)
+    g.paint(CLAY, empire.geo.TILE)
+    g.roof(0.0, 6.1, 0.0 - 0.8, 3.9, 1.9, 3.4, ASHLAR)
+    for s in [1.0f32, 0.0 - 1.0] {
+        round_tower(mut g, 3.8 * s, 3.8, 0.95, 4.3, 1.9)
+        round_tower(mut g, 3.8 * s, 0.0 - 3.8, 1.0, 5.4, 2.2)
+        g.paint(ASHLAR, empire.geo.STONE)
+        g.block(3.9 * s, 0.2, 0.0, 0.75, 2.6, 6.2, 0.96)
+        for i in 0..6 { g.block(3.9 * s, 2.8, i.to_f32() * 1.05 - 2.6, 0.7, 0.5, 0.52, 0.94) }
+        g.block(2.2 * s, 0.2, 3.9, 2.4, 2.6, 0.75, 0.97)
+        for i in 0..2 { g.block((1.6 + i.to_f32() * 1.05) * s, 2.8, 3.9, 0.52, 0.5, 0.7, 0.94) }
+        g.lancet(1.4 * s, 3.4, 1.5, 0.55, 1.4, 0.0, WARM, ASHLAR)
+        g.lancet(2.46 * s, 3.2, 0.0 - 0.8, 0.55, 1.4, HALF * s, WARM, ASHLAR)
+        drape(mut g, 1.4 * s, 3.2, 1.52, 0.6, 1.5, 0.0)
+        torch(mut g, 0.95 * s, 1.7, 4.32, 0xFFA040)
+    }
+    g.paint(ASHLAR, empire.geo.STONE)
+    g.block(0.0, 0.0 - 0.2, 0.0 - 3.9, 6.2, 2.9, 0.75, 0.97)
+    g.block(0.0, 0.2, 3.9, 2.3, 3.4, 1.0, 0.98)
+    g.crenels(0.0, 3.6, 3.9, 2.1, 0.8, 3, 0.4)
+    g.lancet(0.0, 0.2, 4.41, 1.4, 2.4, 0.0, 0x2A1C12, 0x9F9684)
+    g.lancet(0.0, 0.3, 1.52, 1.1, 2.1, 0.0, 0x2A1C12, 0x9F9684)
+    flag(mut g, 0.0, 7.9, 0.0 - 0.8, 2.4)
+}
+
+priv fn timbered(mut g: empire.geo.Mesh, w: f32, h: f32, d: f32) {
+    // Stone foot, plaster above, oak frame over it.
+    g.paint(ASHLAR, empire.geo.STONE)
+    g.block(0.0, 0.0 - 0.2, 0.0, w + 0.1, 0.75, d + 0.1, 0.98)
+    g.paint(PLASTER, empire.geo.CLOTH)
+    g.block(0.0, 0.5, 0.0, w, h - 0.5, d, 1.0)
+    g.paint(BEAM, empire.geo.WOOD)
+    let (hw, hd) = (w * 0.5 + 0.03, d * 0.5 + 0.03)
+    for y in [0.55f32, h * 0.62 + 0.1, h - 0.06] {
+        for s in [1.0f32, 0.0 - 1.0] {
+            g.block(0.0, y, hd * s, w + 0.1, 0.13, 0.08, 1.0)
+            g.block(hw * s, y, 0.0, 0.08, 0.13, d + 0.1, 1.0)
+        }
+    }
+    let n = (w / 0.8).to_u64() + 1
+    for i in 0..n + 1 {
+        let x = (i.to_f32() / n.to_f32() - 0.5) * w
+        for s in [1.0f32, 0.0 - 1.0] {
+            g.block(x, 0.5, hd * s, 0.12, h - 0.5, 0.08, 1.0)
+            if i < n && i % 2 == 0 { g.bar(v(x, 0.6, hd * s), v(x + w / n.to_f32(), h * 0.62, hd * s), 0.05, 0.05, 4) }
+        }
+    }
+    for s in [1.0f32, 0.0 - 1.0] { for z in [0.0 - hd, 0.0, hd] { g.block(hw * s, 0.5, z, 0.08, h - 0.5, 0.12, 1.0) } }
+}
+
+priv fn cottage(mut g: empire.geo.Mesh) {
+    timbered(mut g, 2.8, 1.75, 2.2)
+    g.paint(0x5A4C32, empire.geo.FUR)
+    g.roof(0.0, 1.65, 0.0, 3.4, 1.65, 3.0, PLASTER)
+    g.paint(ASHLAR, empire.geo.STONE)
+    g.block(1.15, 0.0, 0.0 - 0.7, 0.55, 3.7, 0.55, 0.85)
+    g.paint(0x2A1C12, empire.geo.WOOD)
+    g.block(0.35, 0.1, 1.13, 0.65, 1.25, 0.08, 1.0)
+    g.lancet(0.0 - 0.75, 0.85, 1.12, 0.45, 0.6, 0.0, WARM, BEAM)
+    g.lancet(1.42, 0.85, 0.35, 0.4, 0.6, HALF, WARM, BEAM)
+    // Woodpile and a cart wheel.
+    g.paint(0x5A4024, empire.geo.WOOD)
+    for i in 0..6 { g.bar(v(0.0 - 1.65, 0.13 + (i / 3).to_f32() * 0.2, 0.0 - 0.5 + (i % 3).to_f32() * 0.24), v(0.0 - 1.65 + 0.5, 0.13 + (i / 3).to_f32() * 0.2, 0.0 - 0.5 + (i % 3).to_f32() * 0.24), 0.11, 0.11, 7) }
+    flag(mut g, 0.0 - 1.5, 0.0, 1.2, 2.2)
+}
+
+priv fn garrison(mut g: empire.geo.Mesh) {
+    timbered(mut g, 5.4, 2.6, 3.4)
+    g.paint(CLAY, empire.geo.TILE)
+    g.roof(0.0, 2.5, 0.0, 6.0, 2.1, 4.3, PLASTER)
+    round_tower(mut g, 0.0 - 2.7, 1.5, 0.8, 3.7, 1.7)
+    g.lancet(0.4, 0.2, 1.75, 1.25, 1.95, 0.0, 0x2A1C12, ASHLAR)
+    for x in [0.0 - 1.1f32, 1.9] { g.lancet(x, 1.1, 1.73, 0.5, 0.95, 0.0, WARM, BEAM) }
+    drape(mut g, 2.55, 2.35, 1.75, 0.45, 1.3, 0.0)
+    // Weapon rack and a straw target.
+    g.paint(BEAM, empire.geo.WOOD)
+    g.bar(v(1.6, 0.8, 2.4), v(2.9, 0.8, 2.4), 0.04, 0.04, 5)
+    g.bar(v(1.6, 0.0, 2.4), v(1.6, 0.9, 2.4), 0.05, 0.05, 5)
+    g.bar(v(2.9, 0.0, 2.4), v(2.9, 0.9, 2.4), 0.05, 0.05, 5)
+    for i in 0..4 { let x = 1.8 + i.to_f32() * 0.3; g.paint(BEAM, empire.geo.WOOD); g.bar(v(x, 0.0, 2.6), v(x, 1.45, 2.38), 0.022, 0.022, 4); g.paint(0x9A9DA4, empire.geo.METAL); g.bar(v(x, 1.45, 2.38), v(x, 1.75, 2.34), 0.04, 0.002, 4) }
+    flag(mut g, 0.0, 4.5, 0.0, 1.8)
+}
+
+priv fn watchtower(mut g: empire.geo.Mesh) {
+    round_tower(mut g, 0.0, 0.0, 1.05, 5.2, 0.0)
+    g.paint(BEAM, empire.geo.WOOD)
+    for i in 0..4 { let a = i.to_f32() * HALF + 0.785; g.bar(v(a.sin() * 0.85, 5.2, a.cos() * 0.85), v(a.sin() * 0.85, 6.6, a.cos() * 0.85), 0.07, 0.07, 5) }
+    g.paint(CLAY, empire.geo.TILE)
+    g.drum(0.0, 6.5, 0.0, 1.45, 0.01, 1.6, 8, false)
+    g.lancet(0.0, 0.0, 1.12, 0.7, 1.4, 0.0, 0x2A1C12, ASHLAR)
+    drape(mut g, 0.0, 4.4, 1.05, 0.5, 1.5, 0.0)
+    g.paint(0xFFA040, empire.geo.GLOW)
+    g.drum(0.0, 5.4, 0.0, 0.2, 0.02, 0.5, 6, true)
+}
+
+// ---------- elves ----------
+
+priv const SILVER: u32 = 0x9A9C8C
+priv const MOSS: u32 = 0x36432F
+
+/// A living trunk whose limbs hold a hall of leaves.
+priv fn tree_hall(mut g: empire.geo.Mesh) {
+    let bark: u32 = 0x6A604E
+    g.paint(bark, empire.geo.BARK)
+    g.lump(v(0.0, 0.0 - 0.4, 0.0), v(0.0, 4.5, 0.0), 2.7, 1.55, v(1.0, 1.0, 1.0), 0.8)
+    g.lump(v(0.0, 4.5, 0.0), v(0.0, 7.0, 0.0), 1.55, 1.25, v(1.0, 1.0, 1.0), 0.6)
+    for i in 0..9 {
+        let a = i.to_f32() * 0.698 + 0.35
+        let (x, z) = a.sin_cos()
+        g.lump(v(x * 1.6, 1.5, z * 1.6), v(x * 4.4, 0.0 - 0.1, z * 4.4), 0.75, 0.25, v(1.0, 1.0, 1.0), 0.7)
+        g.lump(v(x * 0.9, 6.0, z * 0.9), v(x * 3.7, 8.6 + (i % 3).to_f32() * 0.6, z * 3.7), 0.6, 0.18, v(1.0, 1.0, 1.0), 0.6)
+    }
+    g.sculpt(0.21)
+    for i in 0..16 {
+        let a = i.to_f32() * 2.39996
+        let r = (i.to_f32() / 16.0).sqrt() * 4.3
+        g.paint(if i % 4 == 0 { 0x585628 } else { 0x3A4A2A }, empire.geo.LEAF)
+        empire.nature.foliage(mut g, v(a.sin() * r, 10.1 - r * r * 0.1, a.cos() * r), 1.65, 95, 0.32, i + 60)
+    }
+    // A pale colonnade and stair grown into the roots.
+    g.paint(SILVER, empire.geo.STONE)
+    for i in 0..3 { let k = i.to_f32(); g.block(0.0, 0.0 - 0.1, 3.7 - k * 0.35, 2.6 - k * 0.2, 0.25 + k * 0.17, 0.5, 1.0) }
+    g.block(0.0, 0.0, 2.35, 2.2, 3.1, 0.9, 0.9)
+    g.lancet(0.0, 0.5, 2.8, 1.3, 2.4, 0.0, 0x9ADFA0, SILVER)
+    for i in 0..5 { let a = i.to_f32() * 1.0 - 2.0; if i != 2 { g.lancet(a.sin() * 1.98, 3.4, a.cos() * 1.98, 0.5, 1.3, a, 0xFFE09A, SILVER) } }
+    g.paint(SILVER, empire.geo.WOOD)
+    g.drum(0.0, 5.2, 0.0, 2.3, 2.5, 0.2, 14, true)
+    for i in 0..14 { let a = i.to_f32() * 0.4488; g.bar(v(a.sin() * 2.4, 5.4, a.cos() * 2.4), v(a.sin() * 2.4, 5.95, a.cos() * 2.4), 0.05, 0.03, 4) }
+    for s in [1.0f32, 0.0 - 1.0] { drape(mut g, 1.35 * s, 3.4, 2.5, 0.5, 2.1, 0.35 * s) }
+}
+
+priv fn leaf_roof(mut g: empire.geo.Mesh, w: f32, y: f32, h: f32, d: f32) {
+    // Two swept shells meeting in a high ridge.
+    g.paint(MOSS, empire.geo.TILE)
+    for s in [1.0f32, 0.0 - 1.0] {
+        for i in 0..5 {
+            for j in 0..6 {
+                let a = shell(i, j, w, h, d, s).add(v(0.0, y, 0.0))
+                let b = shell(i + 1, j, w, h, d, s).add(v(0.0, y, 0.0))
+                let c = shell(i + 1, j + 1, w, h, d, s).add(v(0.0, y, 0.0))
+                let e = shell(i, j + 1, w, h, d, s).add(v(0.0, y, 0.0))
+                g.quad_shaded(a, b, c, e, 0.75 + j.to_f32() * 0.04, 0.8 + j.to_f32() * 0.04)
+            }
+        }
+    }
+}
+priv fn shell(i: u64, j: u64, w: f32, h: f32, d: f32, s: f32) -> empire.geo.V3 {
+    let z = i.to_f32() / 5.0 * 2.0 - 1.0
+    let t = j.to_f32() / 6.0
+    let lift = z * z * h * 0.3
+    v(s * w * 0.5 * (1.0 - t.pow(1.6)), h * t.pow(0.75) + lift * t, z * d * 0.5 * (1.0 + t * 0.15))
+}
+
+priv fn bower(mut g: empire.geo.Mesh) {
+    g.paint(SILVER, empire.geo.STONE)
+    g.drum(0.0, 0.0 - 0.2, 0.0, 1.75, 1.65, 0.45, 10, false)
+    g.paint(0x8A8068, empire.geo.WOOD)
+    g.drum(0.0, 0.25, 0.0, 1.25, 1.2, 1.4, 10, false)
+    leaf_roof(mut g, 3.1, 1.45, 2.0, 3.0)
+    g.lancet(0.0, 0.25, 1.16, 0.75, 1.35, 0.0, 0xFFE09A, SILVER)
+    for a in [1.6f32, 0.0 - 1.6, 3.14] { g.lancet(a.sin() * 1.15, 0.6, a.cos() * 1.15, 0.4, 0.8, a, 0xFFE09A, SILVER) }
+    flag(mut g, 1.4, 0.0, 1.2, 2.3)
+}
+
+priv fn lodge(mut g: empire.geo.Mesh) {
+    g.paint(SILVER, empire.geo.STONE)
+    g.block(0.0, 0.0 - 0.3, 0.0, 6.0, 0.65, 5.2, 0.97)
+    g.paint(0x8A8068, empire.geo.WOOD)
+    g.block(0.0, 0.35, 0.0 - 0.2, 3.7, 2.2, 3.8, 1.0)
+    leaf_roof(mut g, 5.0, 2.3, 3.0, 5.2)
+    g.lancet(0.0, 0.35, 1.72, 1.2, 2.2, 0.0, 0xFFE09A, SILVER)
+    for s in [1.0f32, 0.0 - 1.0] {
+        g.paint(SILVER, empire.geo.STONE)
+        for i in 0..3 { let z = 1.9 - i.to_f32() * 1.9; g.drum(2.25 * s, 0.3, z, 0.17, 0.12, 2.2, 8, true); g.bar(v(2.25 * s, 2.4, z), v(1.7 * s, 3.1, z), 0.1, 0.06, 5) }
+        g.lancet(1.86 * s, 0.9, 0.7, 0.5, 1.2, HALF * s, 0xFFE09A, SILVER)
+        g.lancet(1.86 * s, 0.9, 0.0 - 1.0, 0.5, 1.2, HALF * s, 0xFFE09A, SILVER)
+        drape(mut g, 1.3 * s, 2.5, 1.75, 0.45, 1.6, 0.0)
+    }
+    flag(mut g, 2.6, 0.2, 2.2, 3.0)
+}
+
+priv fn moon_tower(mut g: empire.geo.Mesh) {
+    g.paint(SILVER, empire.geo.STONE)
+    g.drum(0.0, 0.0 - 0.2, 0.0, 1.4, 1.2, 0.5, 10, false)
+    g.drum(0.0, 0.3, 0.0, 0.8, 0.5, 4.8, 10, true)
+    // A stair of light winding up the shaft.
+    for i in 0..22 { let a = i.to_f32() * 0.5; let y = 0.5 + i.to_f32() * 0.2; g.at(empire.geo.shift(v(0.0, y, 0.0)).times(empire.geo.turn(v(0.0, a, 0.0)))); g.block(0.0, 0.0, 0.85 - i.to_f32() * 0.008, 0.3, 0.08, 0.5, 1.0) }
+    g.home()
+    g.drum(0.0, 5.1, 0.0, 0.55, 1.05, 0.3, 10, true)
+    for i in 0..5 { let a = i.to_f32() * 1.2566; let (x, z) = a.sin_cos(); g.bar(v(x * 0.9, 5.4, z * 0.9), v(x * 0.95, 6.5, z * 0.95), 0.06, 0.05, 5) }
+    g.paint(PALE, empire.geo.GLOW)
+    g.drum(0.0, 5.55, 0.0, 0.1, 0.36, 0.35, 8, true)
+    g.drum(0.0, 5.9, 0.0, 0.36, 0.05, 0.4, 8, true)
+    g.paint(MOSS, empire.geo.TILE)
+    g.drum(0.0, 6.45, 0.0, 1.3, 0.45, 0.55, 10, true)
+    g.drum(0.0, 7.0, 0.0, 0.45, 0.01, 1.8, 10, true)
+    drape(mut g, 0.0, 4.7, 0.52, 0.42, 1.6, 0.0)
+}
+
+// ---------- dwarves ----------
+
+priv const GRANITE: u32 = 0x6A625A
+priv const BRONZE: u32 = 0x9A7338
+
+priv fn rune(mut g: empire.geo.Mesh, x: f32, y: f32, z: f32, k: f32) {
+    g.paint(0xFF9028, empire.geo.GLOW)
+    g.block(x, y, z, 0.07 * k, 0.6 * k, 0.05, 1.0)
+    g.bar(v(x, y + 0.55 * k, z), v(x + 0.2 * k, y + 0.35 * k, z), 0.035 * k, 0.035 * k, 4)
+    g.bar(v(x, y + 0.3 * k, z), v(x + 0.2 * k, y + 0.1 * k, z), 0.035 * k, 0.035 * k, 4)
+}
+
+priv fn mountain_hall(mut g: empire.geo.Mesh) {
+    // The hall is cut into its own hill.
+    let rng = std.rand.seeded(19)
+    for i in 0..15 {
+        let a = std.f32.lerp(1.25, 5.05, i.to_f32() / 14.0)
+        let r = rng.range_f32(2.8, 4.0)
+        g.at(empire.geo.shift(v(a.sin() * r, 0.0 - 0.6, a.cos() * r - 0.5)).times(empire.geo.turn(v(rng.range_f32(-0.2, 0.2), rng.range_f32(0.0, 3.0), rng.range_f32(-0.2, 0.2)))))
+        g.paint(if i % 2 == 0 { 0x5E5A56 } else { 0x504C49 }, empire.geo.ROCK)
+        let h = rng.range_f32(3.0, 6.4)
+        g.block(0.0, 0.0, 0.0, 2.6, h * 0.7, 2.4, 0.8)
+        g.block(0.0, h * 0.7, 0.0, 2.0, h * 0.3, 1.8, 0.4)
+    }
+    g.home()
+    g.paint(GRANITE, empire.geo.STONE)
+    g.block(0.0, 0.0 - 0.4, 0.6, 7.6, 0.8, 7.4, 0.97)
+    g.block(0.0, 0.4, 0.0, 6.0, 4.4, 5.0, 0.9)
+    g.block(0.0, 4.8, 0.0 - 0.2, 5.0, 1.5, 4.2, 0.75)
+    g.block(0.0, 6.3, 0.0 - 0.4, 3.0, 1.6, 2.6, 0.5)
+    g.paint(BRONZE, empire.geo.METAL)
+    g.block(0.0, 4.65, 0.0, 5.7, 0.28, 4.8, 1.0)
+    g.block(0.0, 6.2, 0.0 - 0.2, 4.0, 0.22, 3.4, 1.0)
+    // Gate between two carved ancestors.
+    g.paint(GRANITE, empire.geo.STONE)
+    g.block(0.0, 0.4, 2.7, 3.2, 3.7, 0.8, 0.85)
+    g.paint(BRONZE, empire.geo.METAL)
+    for s in [1.0f32, 0.0 - 1.0] { g.block(0.48 * s, 0.4, 3.08, 0.86, 2.4, 0.14, 0.97) }
+    for i in 0..4 { g.block(0.0, 0.7 + i.to_f32() * 0.6, 3.14, 1.9, 0.09, 0.1, 1.0) }
+    rune(mut g, 0.0 - 0.1, 3.05, 3.1, 1.2)
+    for s in [1.0f32, 0.0 - 1.0] {
+        g.paint(0x7A7268, empire.geo.STONE)
+        let x = 2.45 * s
+        g.block(x, 0.3, 3.2, 1.2, 0.6, 1.2, 0.95)
+        g.block(x, 0.9, 3.2, 0.95, 1.5, 0.8, 0.9)
+        g.block(x, 2.3, 3.2, 1.15, 0.5, 0.85, 0.8)
+        g.block(x, 2.75, 3.25, 0.5, 0.6, 0.55, 0.85)
+        g.block(x, 1.7, 3.62, 0.5, 1.2, 0.2, 1.15)
+        g.block(x, 3.3, 3.25, 0.62, 0.2, 0.62, 0.7)
+        g.paint(BRONZE, empire.geo.METAL)
+        g.bar(v(x + 0.62 * s, 0.9, 3.7), v(x + 0.62 * s, 3.2, 3.7), 0.06, 0.06, 6)
+        g.block(x + 0.62 * s, 3.1, 3.7, 0.55, 0.35, 0.3, 0.9)
+        torch(mut g, 1.35 * s, 2.0, 3.2, 0xFFA040)
+        g.lancet(1.9 * s, 5.0, 1.75, 0.45, 0.85, 0.0, WARM, GRANITE)
+        drape(mut g, 1.35 * s, 6.1, 1.5, 0.5, 1.0, 0.0)
+    }
+    g.paint(0xFF7018, empire.geo.GLOW)
+    g.block(0.0, 7.85, 0.0 - 0.4, 0.9, 0.1, 0.8, 1.0)
+    flag(mut g, 2.2, 6.2, 0.0 - 1.5, 2.4)
+}
+
+priv fn burrow(mut g: empire.geo.Mesh) {
+    g.paint(GRANITE, empire.geo.STONE)
+    g.block(0.0, 0.0 - 0.2, 0.0, 3.1, 0.6, 3.0, 0.97)
+    g.block(0.0, 0.4, 0.0, 2.7, 1.2, 2.5, 0.88)
+    g.paint(0x4A4642, empire.geo.TILE)
+    g.block(0.0, 1.6, 0.0, 2.8, 0.85, 2.6, 0.5)
+    g.paint(BRONZE, empire.geo.METAL)
+    g.block(0.0, 1.5, 0.0, 2.6, 0.14, 2.4, 1.0)
+    g.bar(v(0.0, 0.85, 1.12), v(0.0, 0.85, 1.32), 0.56, 0.54, 12)
+    g.paint(0x3A2818, empire.geo.WOOD)
+    g.bar(v(0.0, 0.85, 1.2), v(0.0, 0.85, 1.345), 0.46, 0.44, 12)
+    for i in 0..12 { let a = i.to_f32() * 0.5236; g.tri(v(0.0, 0.85, 1.35), v(a.sin() * 0.45, 0.85 + a.cos() * 0.45, 1.345), v((a + 0.5236).sin() * 0.45, 0.85 + (a + 0.5236).cos() * 0.45, 1.345)) }
+    for s in [1.0f32, 0.0 - 1.0] { g.lancet(0.92 * s, 0.75, 1.19, 0.32, 0.5, 0.0, WARM, GRANITE) }
+    g.paint(GRANITE, empire.geo.STONE)
+    g.block(0.8, 1.8, 0.0 - 0.5, 0.5, 1.4, 0.5, 0.85)
+    flag(mut g, 0.0 - 1.35, 0.2, 1.3, 2.1)
+}
+
+priv fn forge(mut g: empire.geo.Mesh) {
+    g.paint(GRANITE, empire.geo.STONE)
+    g.block(0.0, 0.0 - 0.3, 0.0, 6.3, 0.65, 5.0, 0.97)
+    g.block(0.0 - 0.5, 0.35, 0.0 - 0.3, 4.2, 2.4, 3.5, 0.92)
+    g.paint(0x4A4642, empire.geo.TILE)
+    g.block(0.0 - 0.5, 2.75, 0.0 - 0.3, 4.3, 1.1, 3.6, 0.55)
+    g.paint(BRONZE, empire.geo.METAL)
+    g.block(0.0 - 0.5, 2.62, 0.0 - 0.3, 4.1, 0.2, 3.4, 1.0)
+    // Furnace stack with fire in its mouth.
+    g.paint(0x5A524A, empire.geo.STONE)
+    g.block(2.3, 0.3, 0.0, 1.8, 2.3, 2.0, 0.85)
+    g.block(2.3, 2.6, 0.0, 1.1, 2.9, 1.2, 0.75)
+    g.paint(BRONZE, empire.geo.METAL)
+    g.block(2.3, 5.4, 0.0, 0.95, 0.2, 1.0, 1.0)
+    g.lancet(2.3, 0.45, 0.95, 0.9, 1.1, 0.0, 0xFF6A10, 0x3A3430)
+    g.paint(0xFF6A10, empire.geo.GLOW)
+    g.block(2.3, 5.58, 0.0, 0.6, 0.06, 0.6, 1.0)
+    g.lancet(0.0 - 0.5, 0.35, 1.42, 1.2, 1.9, 0.0, 0x241812, GRANITE)
+    for x in [0.0 - 1.9f32, 0.9] { rune(mut g, x, 1.2, 1.42, 1.2) }
+    // Anvil.
+    g.paint(0x3E3E42, empire.geo.METAL)
+    g.block(1.3, 0.3, 2.0, 0.35, 0.4, 0.3, 0.7)
+    g.block(1.3, 0.7, 2.0, 0.75, 0.2, 0.3, 1.0)
+    drape(mut g, 0.0 - 0.5, 3.6, 1.35, 0.7, 0.9, 0.0)
+    flag(mut g, 0.0 - 2.6, 0.2, 1.9, 2.8)
+}
+
+priv fn bastion(mut g: empire.geo.Mesh) {
+    g.paint(GRANITE, empire.geo.STONE)
+    g.block(0.0, 0.0 - 0.3, 0.0, 2.9, 1.0, 2.9, 0.92)
+    g.block(0.0, 0.7, 0.0, 2.2, 2.9, 2.2, 0.85)
+    g.block(0.0, 3.6, 0.0, 2.6, 0.6, 2.6, 1.0)
+    g.crenels(0.0, 4.2, 0.0, 2.4, 2.4, 3, 0.5)
+    g.paint(BRONZE, empire.geo.METAL)
+    g.block(0.0, 3.5, 0.0, 2.7, 0.18, 2.7, 1.0)
+    // A great ballista on the roof.
+    g.paint(0x3A2818, empire.geo.WOOD)
+    g.bar(v(0.0, 4.2, 0.0), v(0.0, 4.9, 0.0), 0.16, 0.12, 6)
+    g.bar(v(0.0, 4.9, 0.0 - 0.8), v(0.0, 5.05, 1.1), 0.11, 0.09, 6)
+    g.paint(BRONZE, empire.geo.METAL)
+    for s in [1.0f32, 0.0 - 1.0] { g.bar(v(0.0, 5.0, 0.8), v(0.85 * s, 5.0, 0.45), 0.08, 0.04, 5) }
+    rune(mut g, 0.0 - 0.1, 1.7, 1.02, 1.5)
+    for s in [1.0f32, 0.0 - 1.0] { rune(mut g, 0.68 * s, 1.0, 1.06, 0.8) }
+}
+
+// ---------- the land ----------
+
+/// The seat of a land: whoever holds the stone holds the ground.
+priv fn altar(mut g: empire.geo.Mesh) {
+    g.paint(0x6E6A62, empire.geo.ROCK)
+    g.drum(0.0, 0.0 - 0.2, 0.0, 2.6, 2.5, 0.42, 12, false)
+    g.drum(0.0, 0.22, 0.0, 1.8, 1.7, 0.3, 12, false)
+    for i in 0..6 {
+        let a = i.to_f32() * 1.0472 + 0.52
+        g.at(empire.geo.shift(v(a.sin() * 2.1, 0.1, a.cos() * 2.1)).times(empire.geo.turn(v((i % 3).to_f32() * 0.06 - 0.06, a, 0.05))))
+        g.block(0.0, 0.0, 0.0, 0.42, if i == 2 { 0.7 } else { 1.7 }, 0.3, 0.75)
+    }
+    g.home()
+    g.block(0.0, 0.5, 0.0, 0.85, 0.5, 0.85, 0.85)
+    g.block(0.0, 1.0, 0.0, 0.55, 2.9, 0.55, 0.72)
+    g.drum(0.0, 3.9, 0.0, 0.28, 0.01, 0.5, 4, false)
+    g.paint(0xFFFFFF, empire.geo.BANNER)
+    for i in 0..4 { let a = i.to_f32() * HALF; drape(mut g, a.sin() * 0.24, 3.1, a.cos() * 0.24, 0.36, 1.2, a) }
+}
+
+priv fn mine(mut g: empire.geo.Mesh) {
+    let rng = std.rand.seeded(8)
+    for i in 0..11 {
+        let a = std.f32.lerp(0.95, 5.33, i.to_f32() / 10.0)
+        let r = rng.range_f32(1.1, 1.7)
+        g.at(empire.geo.shift(v(a.sin() * r, 0.0 - 0.4, a.cos() * r)).times(empire.geo.turn(v(rng.range_f32(-0.25, 0.25), rng.range_f32(0.0, 3.0), rng.range_f32(-0.25, 0.25)))))
+        g.paint(if i % 2 == 0 { 0x6A6054 } else { 0x574F47 }, empire.geo.ROCK)
+        let h = rng.range_f32(1.4, 2.9)
+        g.block(0.0, 0.0, 0.0, 1.5, h * 0.65, 1.3, 0.85)
+        g.block(0.0, h * 0.65, 0.0, 1.25, h * 0.35, 1.1, 0.5)
+        g.paint(0xD8A030, empire.geo.METAL)
+        for _ in 0..3 { g.block(rng.range_f32(-0.6, 0.6), h * rng.range_f32(0.2, 0.75), 0.62, 0.2, 0.16, 0.16, 0.6) }
+    }
+    g.home()
+    g.paint(0x0A0806, empire.geo.CLOTH)
+    g.block(0.0, 0.0, 0.7, 1.2, 1.5, 0.5, 0.9)
+    g.paint(0x4A3420, empire.geo.WOOD)
+    for s in [1.0f32, 0.0 - 1.0] { g.block(0.68 * s, 0.0, 1.05, 0.2, 1.65, 0.2, 0.95) }
+    g.block(0.0, 1.6, 1.05, 1.85, 0.22, 0.26, 1.0)
+    g.paint(0x5A5654, empire.geo.METAL)
+    for s in [1.0f32, 0.0 - 1.0] { g.bar(v(0.27 * s, 0.05, 0.7), v(0.27 * s, 0.05, 2.5), 0.03, 0.03, 4) }
+    g.paint(0x4A3420, empire.geo.WOOD)
+    g.block(0.0, 0.2, 1.95, 0.62, 0.42, 0.85, 1.12)
+    g.paint(0xD8A030, empire.geo.METAL)
+    for i in 0..7 { let a = i.to_f32() * 2.4; g.block(a.sin() * 0.18, 0.56 + (i % 2).to_f32() * 0.06, 1.95 + a.cos() * 0.24, 0.2, 0.15, 0.2, 0.6) }
+}
+
+priv fn boulder_ring(mut g: empire.geo.Mesh, seed: u64, n: u64, r: f32, tall: f32, from: f32, to: f32) {
+    let rng = std.rand.seeded(seed)
+    for i in 0..n {
+        let a = std.f32.lerp(from, to, i.to_f32() / (n - 1).to_f32())
+        let q = r * rng.range_f32(0.85, 1.12)
+        g.at(empire.geo.shift(v(a.sin() * q, 0.0 - 0.5, a.cos() * q)).times(empire.geo.turn(v(rng.range_f32(-0.25, 0.25), rng.range_f32(0.0, 3.0), rng.range_f32(-0.25, 0.25)))))
+        g.paint(if i % 2 == 0 { 0x5C5A50 } else { 0x4E4C46 }, empire.geo.ROCK)
+        let h = tall * rng.range_f32(0.6, 1.1)
+        let w = r * 0.5
+        g.block(0.0, 0.0, 0.0, w, h * 0.65, w * 0.9, 0.87)
+        g.block(0.0, h * 0.65, 0.0, w * 0.87, h * 0.35, w * 0.78, 0.5)
+    }
+    g.home()
+}
+
+priv fn skull(mut g: empire.geo.Mesh, x: f32, y: f32, z: f32, k: f32) {
+    g.paint(0xB9AE96, empire.geo.SKIN)
+    g.drum(x, y, z, k * 0.6, k * 0.95, k * 0.7, 8, true)
+    g.drum(x, y + k * 0.7, z, k * 0.95, k * 0.5, k * 0.55, 8, true)
+    g.paint(0x0A0806, empire.geo.CLOTH)
+    for s in [1.0f32, 0.0 - 1.0] { g.bar(v(x + s * k * 0.36, y + k * 0.62, z + k * 0.7), v(x + s * k * 0.36, y + k * 0.62, z + k * 0.93), k * 0.25, k * 0.22, 6) }
+}
+
+priv fn troll_den(mut g: empire.geo.Mesh) {
+    boulder_ring(mut g, 23, 12, 3.0, 4.2, 0.9, 5.4)
+    g.paint(0x4E4C46, empire.geo.ROCK)
+    g.block(0.0, 3.0, 0.0 - 0.6, 5.0, 1.0, 4.6, 0.7)
+    g.paint(0x080706, empire.geo.CLOTH)
+    g.block(0.0, 0.0, 0.5, 3.4, 3.1, 2.4, 0.95)
+    g.paint(0x4A3420, empire.geo.BARK)
+    for s in [1.0f32, 0.0 - 1.0] {
+        g.bar(v(2.3 * s, 0.0 - 0.2, 3.0), v(2.1 * s, 3.0, 2.8), 0.2, 0.13, 7)
+        skull(mut g, 2.1 * s, 3.0, 2.8, 0.36)
+    }
+    for i in 0..7 { let x = i.to_f32() * 0.3 - 0.9; g.paint(0xB9AE96, empire.geo.SKIN); g.bar(v(x, 0.08, 3.2), v(x + 0.4, 0.12, 3.6 - (i % 3).to_f32() * 0.3), 0.05, 0.04, 5) }
+    g.paint(0xFF7018, empire.geo.GLOW)
+    g.drum(3.0, 0.05, 4.0, 0.35, 0.03, 0.8, 7, true)
+    g.paint(0x2A1C12, empire.geo.BARK)
+    for i in 0..5 { let a = i.to_f32() * 1.2566; g.bar(v(3.0 + a.sin() * 0.6, 0.0, 4.0 + a.cos() * 0.6), v(3.0, 0.5, 4.0), 0.09, 0.06, 5) }
+}
+
+priv fn wolf_den(mut g: empire.geo.Mesh) {
+    // Standing stones about a moon-marked slab.
+    g.paint(0x5A5854, empire.geo.ROCK)
+    for i in 0..8 {
+        let a = i.to_f32() * 0.7854 + 0.3927
+        g.at(empire.geo.shift(v(a.sin() * 3.2, 0.0 - 0.3, a.cos() * 3.2)).times(empire.geo.turn(v(0.05 * (i % 3).to_f32(), a, 0.04 * (i % 2).to_f32()))))
+        g.block(0.0, 0.0, 0.0, 1.0, 3.5 - (i % 3).to_f32() * 0.4, 0.55, 0.82)
+        g.home()
+        if i % 2 == 0 && i != 0 {
+            let b = a + 0.7854
+            g.at(empire.geo.shift(v((a.sin() + b.sin()) * 1.6, 2.85, (a.cos() + b.cos()) * 1.6)).times(empire.geo.turn(v(0.0, (a + b) * 0.5, 0.0))))
+            g.block(0.0, 0.0, 0.0, 3.0, 0.45, 0.6, 0.97)
+            g.home()
+        }
+    }
+    g.drum(0.0, 0.0 - 0.1, 0.0, 1.5, 1.4, 0.7, 9, false)
+    g.paint(0xFFC860, empire.geo.GLOW)
+    for i in 0..9 { let a = i.to_f32() * 0.4 + 0.6; g.bar(v(a.sin() * 0.85, 0.62, a.cos() * 0.85), v((a + 0.4).sin() * 0.85, 0.62, (a + 0.4).cos() * 0.85), 0.05 + 0.02 * (i.to_f32() - 4.0).abs() * 0.0, 0.05, 4) }
+    for i in 0..3 { let a = i.to_f32() * 2.1; skull(mut g, a.sin() * 2.2, 0.0, a.cos() * 2.2, 0.2) }
+}
+
+priv fn dragon_nest(mut g: empire.geo.Mesh) {
+    boulder_ring(mut g, 57, 17, 4.6, 3.6, 0.0, 6.0)
+    boulder_ring(mut g, 91, 9, 3.6, 6.5, 2.0, 4.2)
+    // Charred trunks and a hoard.
+    let rng = std.rand.seeded(4)
+    g.paint(0x1C1613, empire.geo.BARK)
+    for i in 0..22 { let a = i.to_f32() * 0.2856; g.bar(v(a.sin() * 3.6, rng.range_f32(0.0, 0.6), a.cos() * 3.6), v((a + 0.7).sin() * 3.1, rng.range_f32(0.5, 1.3), (a + 0.7).cos() * 3.1), 0.2, 0.09, 6) }
+    g.paint(0xE0A830, empire.geo.METAL)
+    g.drum(0.0, 0.0 - 0.1, 0.0, 2.5, 0.7, 1.1, 14, true)
+    for _ in 0..70 {
+        let a = rng.range_f32(0.0, 6.283)
+        let r = rng.unit_f32().sqrt() * 2.6
+        g.at(empire.geo.shift(v(a.sin() * r, 1.05 * (1.0 - r / 2.7) + 0.02, a.cos() * r)).times(empire.geo.turn(v(rng.range_f32(-1.0, 1.0), a, rng.range_f32(-1.0, 1.0)))))
+        g.block(0.0, 0.0, 0.0, 0.22, 0.09, 0.22, 0.8)
+    }
+    g.home()
+    g.paint(0xD02018, empire.geo.GEM)
+    for i in 0..6 { let a = i.to_f32() * 1.05; g.drum(a.sin() * 1.3, 0.6, a.cos() * 1.3, 0.13, 0.01, 0.22, 6, false) }
+    skull(mut g, 2.4, 0.1, 2.6, 0.55)
+    skull(mut g, 0.0 - 2.0, 0.1, 3.0, 0.4)
+}

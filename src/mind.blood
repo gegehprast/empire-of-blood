@@ -1,0 +1,279 @@
+namespace empire.mind
+
+// How the rivals plan, and when the beasts come down from their lairs.
+
+@derive(Copy)
+pub struct Mind {
+    /// House under attack, plus one, and how long the fear of it lasts.
+    pub siege: u64 = 0, pub fear: f32 = 0.0
+    /// Seconds until the next campaign, and how many have marched.
+    pub rest: f32 = 240.0, pub waves: u64 = 0
+    pub goal: u64 = 99, pub scout: f32 = 60.0
+    /// Who struck last, and seconds until friends may be sent help again.
+    pub by: u64 = 7, pub aid: f32 = 0.0
+}
+
+priv fn mine_of(w: empire.sim.World, land: u64) -> u64 { w.lands[land].mine }
+
+pub fn think(mut w: empire.sim.World, s: u64) {
+    let (worker, fighter, shooter, champion) = empire.lore.roster(s)
+    let seat = empire.lore.seat(s)
+    let slice: f32 = 2.0
+    let home: Option<u64> = .None
+    let barracks: Vec<u64> = []
+    let homes: u64 = 0
+    let towers: u64 = 0
+    let sites: Vec<u64> = []
+    for i in 0..w.houses.len() {
+        let h = w.houses[i]
+        if h.life != .Alive || h.owner != s { continue }
+        if h.built < 1.0 { sites.push(i) }
+        match empire.lore.house(h.kind).role {
+            .Seat => home = .Some(i)
+            .Home => homes += 1
+            .Barracks => barracks.push(i)
+            .Tower => towers += 1
+            _ => {}
+        }
+    }
+    let .Some(hq) = home else { return }
+    let base = w.houses[hq]
+    let workers: Vec<u64> = []
+    let army: Vec<u64> = []
+    let idle: Vec<u64> = []
+    let builders: u64 = 0
+    let diggers: u64 = 0
+    let axes: u64 = 0
+    for i in 0..w.units.len() {
+        let u = w.units[i]
+        if u.life != .Alive || u.owner != s { continue }
+        if empire.lore.unit(u.kind).works {
+            workers.push(i)
+            match u.order { .Raise => builders += 1, .Gather => { if u.job == 1 { diggers += 1 } else { axes += 1 } }, _ => idle.push(i) }
+        } else { army.push(i) }
+    }
+    // Work: gold first, timber in proportion, in every land held.
+    let mines: Vec<u64> = []
+    for l in 0..16 { if w.lands[l].owner == s { mines.push(mine_of(w, l)) } }
+    for i in idle {
+        if diggers < std.num.min(mines.len() * 6, 16) && (diggers <= axes * 2 || w.sides[s].wood > 350.0) {
+            let pick = mines[std.num.min(diggers / 6, mines.len() - 1)]
+            empire.sim.gather(mut w, i, 1, pick)
+            diggers += 1
+        } else if empire.sim.tree_near(w, base.x, base.z, 40.0) is .Some(t) {
+            empire.sim.gather(mut w, i, 2, t)
+            axes += 1
+        }
+    }
+    if w.sides[s].wood > 500.0 && diggers < std.num.min(mines.len() * 6, 16) {
+        for i in workers { let u = w.units[i]; if u.order == .Gather && u.job == 2 && u.load < 1.0 { empire.sim.gather(mut w, i, 1, mines[std.num.min(diggers / 6, mines.len() - 1)]); break } }
+    }
+    let want = std.num.min(9 + mines.len() * 4, 24)
+    if workers.len() + base.queued < want && base.queued < 2 { empire.sim.train(mut w, hq, worker) }
+
+    // Unfinished work comes before new work.
+    if !sites.is_empty() && builders < 2 {
+        for i in workers { if w.units[i].order != .Raise { empire.sim.build(mut w, i, sites[0]); break } }
+    }
+    let side = w.sides[s]
+    if sites.len() < 2 {
+        let cap = std.num.min(side.room, empire.lore.MAX_POP)
+        let next = if barracks.is_empty() && homes > 0 { 2u64 } else if side.pop + 6 > cap && side.room < empire.lore.MAX_POP { 1 } else if barracks.is_empty() { 2 } else if towers < 1 + side.mind.waves && towers < 6 && side.gold > 220.0 { 3 } else if barracks.len() < 1 + mines.len() / 2 && barracks.len() < 3 && side.gold > 380.0 { 2 } else { 9 }
+        if next < 9 { settle_near(mut w, s, seat + next, base.x, base.z, workers) }
+    }
+
+    // Train what the purse allows, leaning toward champions as the war goes on.
+    for b in barracks {
+        let h = w.houses[b]
+        if h.built < 1.0 || h.queued >= 2 { continue }
+        // Hands before swords, unless the enemy is at the gate.
+        if workers.len() < 12 && army.len() >= 6 && side.gold < 140.0 && side.mind.fear <= 0.0 { continue }
+        let roll = w.rng.below(10)
+        let kind = if roll < 3 + std.num.min(side.mind.waves, 2) && side.blood > 50.0 { champion } else if roll < 7 { fighter } else { shooter }
+        empire.sim.train(mut w, b, kind)
+    }
+    if side.gold > 420.0 && side.blood > 150.0 { let p = w.rng.below(2); empire.sim.study(mut w, s, p) }
+    war(mut w, s, slice, base.x, base.z, army)
+}
+
+priv fn settle_near(mut w: empire.sim.World, s: u64, kind: u64, x: f32, z: f32, workers: [u64]) {
+    if workers.is_empty() { return }
+    let k = empire.lore.house(kind)
+    if !empire.sim.afford(w, s, k.gold, k.wood, k.blood) { return }
+    let start = w.rng.range_f32(0.0, 6.28)
+    for ring in 0..7 {
+        for i in 0..12 {
+            let a = start + i.to_f32() * 0.5236
+            let r = 10.0 + ring.to_f32() * 2.6
+            let (px, pz) = (x + a.sin() * r, z + a.cos() * r)
+            if px < 8.0 || pz < 8.0 || px > 184.0 || pz > 184.0 { continue }
+            if empire.sim.place(mut w, kind, 0, s, px, pz) is .Some(h) {
+                let near: f32 = 999.0
+                let who = workers[0]
+                for u in workers { let d = (w.units[u].x - px).hypot(w.units[u].z - pz); if d < near { near = d; who = u } }
+                empire.sim.build(mut w, who, h)
+                return
+            }
+        }
+    }
+}
+
+/// Defend, claim open lands with a small party, and march in force when strong.
+priv fn war(mut w: empire.sim.World, s: u64, slice: f32, x: f32, z: f32, army: [u64]) {
+    let m = w.sides[s].mind
+    m.fear = std.f32.max(m.fear - slice, 0.0)
+    m.rest -= slice
+    m.scout -= slice
+    m.aid -= slice
+    let ready: Vec<u64> = []
+    for i in army { if w.units[i].order == .Idle { ready.push(i) } }
+    if m.fear > 0.0 && m.siege > 0 {
+        let h = w.houses[m.siege - 1]
+        // Everyone near enough comes home.
+        let help: Vec<u64> = []
+        for i in army { let u = w.units[i]; if u.target == .None && (u.x - h.x).hypot(u.z - h.z) < 70.0 { help.push(i) } }
+        if !help.is_empty() { empire.sim.march(mut w, help, h.x, h.z + 7.0, .Hunt) }
+        w.sides[s].mind = m
+        return
+    }
+    // A friend in trouble gets a party of six, now and then.
+    if m.aid <= 0.0 && ready.len() >= 9 {
+        for q in 1..4 {
+            let theirs = w.sides[q].mind
+            if q == s || empire.lore.bond(s, q) != .Friend || theirs.fear <= 0.0 || theirs.siege == 0 || !empire.sim.foes(s, theirs.by) { continue }
+            let h = w.houses[theirs.siege - 1]
+            empire.sim.march(mut w, ready[0..6], h.x, h.z + 7.0, .Hunt)
+            m.aid = 150.0
+            w.sides[s].mind = m
+            return
+        }
+    }
+    // The start of the war is gentler at lower levels.
+    let need: u64 = match w.level { 0 => 9 + m.waves * 2, 1 => 10 + m.waves * 3, _ => 11 + m.waves * 4 }
+    let size = std.num.min(need, 34)
+    if m.rest <= 0.0 && ready.len() >= size {
+        if choose(mut w, s, x, z, true) is .Some(l) {
+            let a = w.lands[l]
+            empire.sim.march(mut w, ready, a.x, a.z + 3.0, .Hunt)
+            m.goal = l
+            m.waves += 1
+            m.rest = match w.level { 0 => 210.0, 1 => 150.0, _ => 105.0 }
+            w.sides[s].mind = m
+            return
+        }
+    }
+    if m.scout <= 0.0 && ready.len() >= 4 {
+        if choose(mut w, s, x, z, false) is .Some(l) {
+            let party: Vec<u64> = []
+            for i in ready { if party.len() < 5 { party.push(i) } }
+            let a = w.lands[l]
+            empire.sim.march(mut w, party, a.x, a.z + 3.0, .Hunt)
+            m.scout = if w.level == 0 { 110.0 } else { 65.0 }
+        }
+    }
+    // Those left standing on a claimed field walk home to rally.
+    if m.rest < 40.0 {
+        let back: Vec<u64> = []
+        for i in ready { let u = w.units[i]; if (u.x - x).hypot(u.z - z) > 26.0 { let l = w.ground.land[empire.sim.at(u.x, u.z)].to_u64(); if w.lands[l].owner == s { back.push(i) } } }
+        if !back.is_empty() { empire.sim.march(mut w, back, x + (96.0 - x) * 0.14, z + (96.0 - z) * 0.14, .Hunt) }
+    }
+    w.sides[s].mind = m
+}
+
+/// The land most worth taking: near, and weakly held. Lairs only tempt the strong.
+priv fn choose(mut w: empire.sim.World, s: u64, x: f32, z: f32, bold: bool) -> Option<u64> {
+    let best: f32 = 9999.0
+    let pick: Option<u64> = .None
+    for l in 0..16 {
+        let a = w.lands[l]
+        if a.owner == s || (a.owner < 7 && !empire.sim.foes(s, a.owner)) { continue }
+        let den = false
+        let seat = false
+        let guns: f32 = 0.0
+        for h in w.houses {
+            if h.life != .Alive || h.owner == s || w.ground.land[empire.sim.at(h.x, h.z)].to_u64() != l { continue }
+            match empire.lore.house(h.kind).role { .Lair => den = true, .Seat => seat = true, .Tower => guns += 1.0, _ => {} }
+        }
+        // The player gets time to dig in before anyone marches on the Citadel.
+        if seat && a.owner == 0 && w.ticks < (match w.level { 0 => 15600u64, 1 => 10800, _ => 6000 }) { continue }
+        if !bold && (den || a.owner != 7 || seat) { continue }
+        let score = (a.x - x).hypot(a.z - z) + w.rng.range_f32(0.0, 45.0) + guns * 12.0
+        if bold && den { score += if l == 6 { 260.0 } else { 90.0 } }
+        if bold && seat { score += 20.0 - w.sides[s].mind.waves.to_f32() * 9.0 }
+        if bold && a.owner == 7 && !den { score += 30.0 }
+        // Dwarves and elves settle old scores first.
+        if bold && (s == 2 && a.owner == 3 || s == 3 && a.owner == 2) { score -= 40.0 }
+        if score < best { best = score; pick = .Some(l) }
+    }
+    pick
+}
+
+/// Lairs breed, and now and then their masters go hunting.
+pub fn beasts(mut w: empire.sim.World) {
+    for i in 0..w.houses.len() {
+        let h = w.houses[i]
+        if h.life != .Alive || h.owner < 4 || h.owner > 6 { continue }
+        let (kind, most, every): (u64, u64, u64) = match h.owner { 4 => (empire.lore.WEREWOLF, 6u64, 50u64), 5 => (empire.lore.TROLL_BRUTE, 4, 110), _ => (empire.lore.WYRM, 1, 900) }
+        if (w.ticks / 20 + i * 7) % every != 0 { continue }
+        let kin: u64 = 0
+        for u in w.units { if u.life == .Alive && u.owner == h.owner && (u.hx - h.x).hypot(u.hz - h.z) < 40.0 { kin += 1 } }
+        if kin < most { empire.sim.spawn(mut w, kind, h.owner, h.x + 2.0, h.z + 6.0) }
+    }
+    // Hunters tire of the chase after a minute or so and go home.
+    if w.ticks % 100 == 0 {
+        for i in 0..w.units.len() {
+            let u = w.units[i]
+            if u.life != .Alive || u.owner < 4 || u.owner > 6 || u.order == .Go { continue }
+            let l = w.ground.land[empire.sim.at(u.x, u.z)].to_u64()
+            if empire.land.first_owner(l) == u.owner { continue }
+            let tired = u.order == .Idle && u.target == .None
+            if w.rng.below(if tired { 3 } else if u.owner == 6 { 8 } else { 15 }) == 0 && den_of(w, u.owner, u.x, u.z) is .Some(d) { let h = w.houses[d]; empire.sim.march(mut w, [i], h.x, h.z + 6.5, .Go) }
+        }
+    }
+    for b in 0..3 {
+        w.raids[b] -= 1.0
+        if w.raids[b] > 0.0 { continue }
+        // Wolves hunt only in the dark.
+        if b == 0 && !empire.sim.dark(w) { w.raids[b] = 5.0; continue }
+        let calm: f32 = match w.level { 0 => 1.5, 1 => 1.0, _ => 0.75 }
+        w.raids[b] = (match b { 0 => 190.0, 1 => 260.0, _ => 900.0 }) * calm
+        raid(mut w, 4 + b, match b { 0 => 3, _ => 1 })
+    }
+}
+
+priv fn den_of(w: empire.sim.World, side: u64, x: f32, z: f32) -> Option<u64> {
+    let best: f32 = 9999.0
+    let pick: Option<u64> = .None
+    for i in 0..w.houses.len() {
+        let h = w.houses[i]
+        let d = (h.x - x).hypot(h.z - z)
+        if h.life == .Alive && h.owner == side && d < best { best = d; pick = .Some(i) }
+    }
+    pick
+}
+
+priv fn raid(mut w: empire.sim.World, side: u64, size: u64) {
+    // Any side's held land may be next, the nearest most of all.
+    let lead: Option<u64> = .None
+    let seen: u64 = 0
+    for i in 0..w.units.len() { let u = w.units[i]; if u.life == .Alive && u.owner == side && u.order == .Idle { seen += 1; if w.rng.below(seen) == 0 { lead = .Some(i) } } }
+    let .Some(first) = lead else { return }
+    let (x, z) = (w.units[first].x, w.units[first].z)
+    let best: f32 = 9999.0
+    let goal: u64 = 99
+    for l in 0..16 {
+        let a = w.lands[l]
+        if a.owner > 3 { continue }
+        let d = (a.x - x).hypot(a.z - z) + w.rng.range_f32(0.0, if side == 6 { 120.0 } else { 40.0 })
+        // The dragon does not burn the same people twice running.
+        if side == 6 && a.owner == w.burnt { d += 400.0 }
+        if d < best { best = d; goal = l }
+    }
+    if goal == 99 { return }
+    let pack: Vec<u64> = []
+    for i in 0..w.units.len() { let u = w.units[i]; if u.life == .Alive && u.owner == side && u.order == .Idle && pack.len() < size && (u.x - x).hypot(u.z - z) < 25.0 { pack.push(i) } }
+    let a = w.lands[goal]
+    if side == 6 && !pack.is_empty() { w.burnt = a.owner }
+    empire.sim.march(mut w, pack, a.x, a.z + 4.0, .Hunt)
+    empire.sim.announce(mut w, if side == 6 { .Roar } else if side == 5 { .Roar } else { .Howl }, x, z, side, goal)
+}

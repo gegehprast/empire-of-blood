@@ -1,0 +1,637 @@
+namespace empire.table
+
+// The player's side of the table: what is selected, what a click means, and
+// what the panels say.
+
+@derive(Copy, Eq)
+pub enum Mode { None, Place { kind: u64 }, Aim { art: u64 }, Assault, Move { house: empire.sim.Ref } }
+
+/// Something to read out, and the place it speaks of (x below 0 for none).
+pub struct Note { pub text: str, pub tone: u64, pub x: f32, pub z: f32 }
+
+pub struct Table {
+    pub w: empire.sim.World
+    pub picked: Vec<empire.sim.Mark>
+    pub groups: Vec<Vec<empire.sim.Mark>>
+    pub mode: Mode
+    /// Quarter turns of the house about to be placed.
+    pub turn: u64
+    pub hx: f32
+    pub hz: f32
+    pub hover: empire.sim.Mark
+    pub notes: Vec<Note>
+    pub paused: bool
+    pub scene: empire.scene.Scene
+    pub goals: [bool; 6]
+}
+
+pub fn Table.new(seed: u64, level: u64, rigs: Vec<empire.figures.Rig>) -> Table {
+    let w = empire.sim.World.new(seed, level)
+    let groups: Vec<Vec<empire.sim.Mark>> = []
+    for _ in 0..10 { groups.push([]) }
+    let scene = empire.scene.Scene.new(w, rigs)
+    Table { w: move w, picked: [], groups: move groups, mode: .None, turn: 0, hx: 0.0, hz: 0.0, hover: .None, notes: [], paused: false, scene: move scene, goals: [false, false, false, false, false, false] }
+}
+
+pub fn alive(w: empire.sim.World, m: empire.sim.Mark) -> bool {
+    match m { .Unit(r) => empire.sim.unit_of(w, r).is_some(), .House(r) => empire.sim.house_of(w, r).is_some(), .None => false }
+}
+/// Slots of the player's own selected creatures.
+pub fn hands(t: Table) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for m in t.picked { if m is .Unit(r) { if empire.sim.unit_of(t.w, r) is .Some(i) { if t.w.units[i].owner == 0 { out.push(i) } } } }
+    out
+}
+priv fn picked_house(t: Table) -> Option<u64> {
+    if t.picked.len() != 1 { return .None }
+    match t.picked[0] { .House(r) => empire.sim.house_of(t.w, r), _ => .None }
+}
+
+// ---------- pointing ----------
+
+@derive(Copy)
+pub struct Ray { pub ox: f32, pub oy: f32, pub oz: f32, pub dx: f32, pub dy: f32, pub dz: f32 }
+
+/// Where a ray from the eye meets the ground.
+pub fn ground_at(w: empire.sim.World, r: Ray) -> (f32, f32) {
+    let t = std.f32.max((r.oy - 9.0) / (0.0 - r.dy), 0.0)
+    for _ in 0..400 {
+        let (x, y, z) = (r.ox + r.dx * t, r.oy + r.dy * t, r.oz + r.dz * t)
+        let gap = y - std.f32.max(empire.land.height(w.ground.heights, x, z), empire.land.LEVEL)
+        if gap < 0.03 { return (x, z) }
+        t += std.f32.max(gap * 0.5, 0.02)
+    }
+    (r.ox + r.dx * t, r.oz + r.dz * t)
+}
+
+/// What the ray points at: the creature nearest the line, else a house it enters.
+pub fn point_at(w: empire.sim.World, r: Ray) -> empire.sim.Mark {
+    let best: f32 = 1.0
+    let found: empire.sim.Mark = .None
+    // The way the eye looks, along the ground.
+    let flat = std.f32.max(r.dx.hypot(r.dz), 0.000001)
+    let (fx, fz) = (r.dx / flat, r.dz / flat)
+    for i in 0..w.units.len() {
+        let u = w.units[i]
+        if u.life != .Alive || (u.owner != 0 && !empire.sim.visible(w, u.x, u.z)) { continue }
+        let k = empire.lore.unit(u.kind)
+        let (tall, wide) = empire.scene.girth(u.kind)
+        let y = empire.land.height(w.ground.heights, u.x, u.z) + empire.scene.lift(u) + tall * 0.5
+        let (px, py, pz) = (u.x - r.ox, y - r.oy, u.z - r.oz)
+        let along = px * r.dx + py * r.dy + pz * r.dz
+        let (ex, ey, ez) = (px - r.dx * along, py - r.dy * along, pz - r.dz * along)
+        // The body is an upright oval on screen.
+        let side = (ex * fz - ez * fx).hypot((ex * fx + ez * fz) * 0.6)
+        let off = (side / (wide + 0.25)).hypot(ey / (tall * 0.42 + 0.25)) + (if u.owner == 0 { 0.0 } else { 0.0 - 0.1 }) + k.size * 0.02
+        if off < best { best = off; found = .Unit(empire.sim.ref_unit(w, i)) }
+    }
+    if found != .None { return found }
+    let near: f32 = 9999.0
+    for i in 0..w.houses.len() {
+        let h = w.houses[i]
+        if h.life != .Alive || !empire.sim.explored(w, h.x, h.z) { continue }
+        let k = empire.lore.house(h.kind)
+        let y = empire.land.height(w.ground.heights, h.x, h.z)
+        let (hw, hd) = (h.w.to_f32() * 0.46, h.d.to_f32() * 0.46)
+        let (a, b) = slab(r.ox, r.dx, h.x - hw, h.x + hw)
+        let (c, d) = slab(r.oy, r.dy, y - 0.5, y + k.tall * 0.62)
+        let (e, f) = slab(r.oz, r.dz, h.z - hd, h.z + hd)
+        let enter = std.f32.max(a, std.f32.max(c, e))
+        let leave = std.f32.min(b, std.f32.min(d, f))
+        if enter < leave && enter < near { near = enter; found = .House(empire.sim.ref_house(w, i)) }
+    }
+    found
+}
+priv fn slab(o: f32, d: f32, lo: f32, hi: f32) -> (f32, f32) {
+    let q = if d.abs() < 0.0001 { 0.0001 } else { d }
+    let (a, b) = ((lo - o) / q, (hi - o) / q)
+    (std.f32.min(a, b), std.f32.max(a, b))
+}
+
+/// Remember what the pointer is over. Returns its cursor:
+/// 0 plain, 1 own, 2 foe, 3 gather, 4 mend, 5 aiming, 6 refused.
+pub fn hover(mut t: Table, r: Ray) -> u64 {
+    let (x, z) = ground_at(t.w, r)
+    t.hx = x
+    t.hz = z
+    t.hover = point_at(t.w, r)
+    match t.mode {
+        .Place { kind } => return if empire.sim.may_place(t.w, kind, t.turn, 0, x, z) { 5 } else { 6 }
+        .Move { house } => return if empire.sim.house_of(t.w, house) is .Some(i) { if empire.sim.may_move(t.w, i, t.turn, x, z) { 5 } else { 6 } } else { 0 }
+        .Aim { art: _ } => return 5
+        .Assault => return 2
+        .None => {}
+    }
+    match t.hover {
+        .Unit(u) => { let .Some(i) = empire.sim.unit_of(t.w, u) else { return 0 }; if t.w.units[i].owner == 0 { 1 } else { 2 } }
+        .House(h) => {
+            let .Some(i) = empire.sim.house_of(t.w, h) else { return 0 }
+            let q = t.w.houses[i]
+            let work = has_worker(t)
+            if q.kind == empire.lore.MINE { return if work { 3 } else { 0 } }
+            if q.owner == 0 { return if work && (q.built < 1.0 || q.hp < empire.lore.house(q.kind).hp) { 4 } else { 1 } }
+            if q.owner == 7 { 0 } else { 2 }
+        }
+        .None => if has_worker(t) && tree_at(t.w, x, z).is_some() { 3 } else { 0 }
+    }
+}
+priv fn has_worker(t: Table) -> bool {
+    for i in hands(t) { if t.w.units[i].kind == empire.lore.THRALL { return true } }
+    false
+}
+priv fn tree_at(w: empire.sim.World, x: f32, z: f32) -> Option<u64> {
+    if !empire.sim.explored(w, x, z) { return .None }
+    empire.sim.tree_near(w, x, z, 1.7)
+}
+
+// ---------- choosing ----------
+
+/// Click: `add` keeps the old choice, `alike` takes everyone of the kind on screen,
+/// given the camera's matrix (column-major).
+pub fn choose(mut t: Table, r: Ray, add: bool, alike: bool, view: [f32]) {
+    let m = point_at(t.w, r)
+    if !add { t.picked.clear() }
+    if m == .None { return }
+    if m is .Unit(q) {
+        let .Some(i) = empire.sim.unit_of(t.w, q) else { return }
+        if t.w.units[i].owner == 0 {
+            t.scene.cue(empire.sound.PICK, 0.0 - 1.0, 0.0, 0.7)
+            if alike {
+                let kind = t.w.units[i].kind
+                for j in 0..t.w.units.len() {
+                    let u = t.w.units[j]
+                    if u.life == .Alive && u.owner == 0 && u.kind == kind && boxed(t.w, u, view, -1.0, -1.0, 1.0, 1.0) { pick(mut t, .Unit(empire.sim.ref_unit(t.w, j))) }
+                }
+                return
+            }
+            // A second click with shift lets go.
+            if add && t.picked.contains(m) {
+                let rest: Vec<empire.sim.Mark> = []
+                for q in t.picked { if q != m { rest.push(q) } }
+                t.picked = move rest
+                return
+            }
+        }
+    }
+    if add && !t.picked.is_empty() { if m is .House(_) { return } }
+    pick(mut t, m)
+}
+priv fn pick(mut t: Table, m: empire.sim.Mark) { if !t.picked.contains(m) { t.picked.push(m) } }
+
+/// Whether a creature is drawn inside a box on the screen, whose edges run from -1 to 1.
+priv fn boxed(w: empire.sim.World, u: empire.sim.Unit, view: [f32], bx0: f32, by0: f32, bx1: f32, by1: f32) -> bool {
+    if view.len() != 16 { return false }
+    let y = empire.land.height(w.ground.heights, u.x, u.z) + empire.scene.lift(u) + 0.9
+    let q = view[3] * u.x + view[7] * y + view[11] * u.z + view[15]
+    if q <= 0.0 { return false }
+    let sx = (view[0] * u.x + view[4] * y + view[8] * u.z + view[12]) / q
+    let sy = (view[1] * u.x + view[5] * y + view[9] * u.z + view[13]) / q
+    sx > bx0 && sx < bx1 && sy > by0 && sy < by1
+}
+
+/// Everyone of the player's inside a screen box, given the camera's matrix (column-major).
+pub fn sweep(mut t: Table, view: [f32], bx0: f32, by0: f32, bx1: f32, by1: f32, add: bool) {
+    if !add { t.picked.clear() }
+    let fighters: Vec<empire.sim.Mark> = []
+    let workers: Vec<empire.sim.Mark> = []
+    for i in 0..t.w.units.len() {
+        let u = t.w.units[i]
+        if u.life != .Alive || u.owner != 0 { continue }
+        if boxed(t.w, u, view, bx0, by0, bx1, by1) { if empire.lore.unit(u.kind).works { workers.push(.Unit(empire.sim.ref_unit(t.w, i))) } else { fighters.push(.Unit(empire.sim.ref_unit(t.w, i))) } }
+    }
+    // A box drawn over an army leaves the woodcutters to their work.
+    if fighters.is_empty() { for m in workers { pick(mut t, m) } } else { for m in fighters { pick(mut t, m) } }
+    if !t.picked.is_empty() { t.scene.cue(empire.sound.PICK, 0.0 - 1.0, 0.0, 0.7) }
+}
+
+/// Groups 1 to 9: keep the choice, or call it back. 0 calls the Lord, 10 all fighters, 11 an idle thrall.
+pub fn group(mut t: Table, n: u64, keep: bool) {
+    if n >= 1 && n <= 9 {
+        if keep { t.groups[n] = t.picked.clone(); return }
+        let old = t.groups[n].clone()
+        t.picked.clear()
+        for m in old { if alive(t.w, m) { t.picked.push(m) } }
+        return
+    }
+    t.picked.clear()
+    if n == 0 { let r = t.w.sides[0].lord; if empire.sim.unit_of(t.w, r).is_some() { t.picked.push(.Unit(r)) }; return }
+    let idle: Vec<u64> = []
+    for i in 0..t.w.units.len() {
+        let u = t.w.units[i]
+        if u.life != .Alive || u.owner != 0 { continue }
+        let works = empire.lore.unit(u.kind).works
+        if n == 10 && !works { t.picked.push(.Unit(empire.sim.ref_unit(t.w, i))) }
+        if n == 11 && works && u.order == .Idle { idle.push(i) }
+    }
+    if n == 11 && !idle.is_empty() { t.picked.push(.Unit(empire.sim.ref_unit(t.w, idle[t.w.ticks % idle.len()]))) }
+}
+
+// ---------- commanding ----------
+
+/// Use the current mode at the pointer. True when the click was spent on it.
+pub fn spend(mut t: Table, keep: bool) -> bool {
+    let (x, z) = (t.hx, t.hz)
+    match t.mode {
+        .None => return false
+        .Place { kind } => {
+            let k = empire.lore.house(kind)
+            if !empire.sim.afford(t.w, 0, k.gold, k.wood, k.blood) { refuse(mut t, "Not enough ${short_of(t.w, k.gold, k.wood, k.blood)}."); return true }
+            match empire.sim.place(mut t.w, kind, t.turn, 0, x, z) {
+                .Some(h) => {
+                    for i in hands(t) { if t.w.units[i].kind == empire.lore.THRALL { empire.sim.build(mut t.w, i, h) } }
+                    if !keep { t.mode = .None }
+                }
+                .None => {
+                    let land = t.w.ground.land[empire.sim.at(x, z)].to_u64()
+                    refuse(mut t, if t.w.lands[land].owner != 0 { "Claim this land before building here." } else { "There is no room to build here." })
+                }
+            }
+        }
+        .Move { house } => {
+            let .Some(i) = empire.sim.house_of(t.w, house) else { t.mode = .None; return true }
+            let kind = t.w.houses[i].kind
+            match empire.sim.relocate(mut t.w, i, t.turn, x, z) {
+                0 => { t.mode = .None; summon(mut t, i) }
+                2 => { let land = t.w.ground.land[empire.sim.at(x, z)].to_u64(); refuse(mut t, if t.w.lands[land].owner != 0 { "Claim this land before building here." } else { "There is no room to build here." }) }
+                3 => refuse(mut t, "Not enough ${short_of(t.w, empire.lore.move_gold(kind), empire.lore.move_wood(kind), 0)}.")
+                4 => { t.mode = .None; refuse(mut t, "It cannot be moved while under attack.") }
+                _ => { t.mode = .None; refuse(mut t, "The Citadel cannot be moved.") }
+            }
+        }
+        .Aim { art } => {
+            match empire.sim.art(mut t.w, art, x, z) {
+                0 => {}
+                2 => refuse(mut t, "That art is not ready yet.")
+                3 => refuse(mut t, "Not enough blood.")
+                4 => { refuse(mut t, "Too far from the Lord."); return true }
+                5 => refuse(mut t, "No fresh corpses near the Lord.")
+                _ => refuse(mut t, "The Lord has fallen.")
+            }
+            t.mode = .None
+        }
+        .Assault => {
+            t.mode = .None
+            let who = hands(t)
+            let foe = foe_under(t)
+            if foe != .None { for i in who { empire.sim.attack(mut t.w, i, foe) } } else { empire.sim.march(mut t.w, who, x, z, .Hunt) }
+            t.scene.ping(x, z, 1)
+            if !who.is_empty() { t.scene.cue(empire.sound.OBEY, 0.0 - 1.0, 0.0, 0.8) }
+        }
+    }
+    true
+}
+/// Call the two nearest thralls to a site, the idle ones first.
+priv fn summon(mut t: Table, house: u64) {
+    let h = t.w.houses[house]
+    for _ in 0..2 {
+        let best: f32 = 9999.0
+        let who: Option<u64> = .None
+        for i in 0..t.w.units.len() {
+            let u = t.w.units[i]
+            if u.life != .Alive || u.owner != 0 || u.kind != empire.lore.THRALL || u.order == .Raise { continue }
+            let d = (u.x - h.x).hypot(u.z - h.z) + (if u.order == .Idle { 0.0 } else { 40.0 })
+            if d < best { best = d; who = .Some(i) }
+        }
+        if who is .Some(i) { empire.sim.build(mut t.w, i, house) }
+    }
+}
+pub fn refuse(mut t: Table, text: str) {
+    t.scene.cue(empire.sound.DENY, 0.0 - 1.0, 0.0, 0.7)
+    t.notes.push(Note { text: text.clone(), tone: 1, x: 0.0 - 1.0, z: 0.0 })
+}
+priv fn short_of(w: empire.sim.World, gold: u64, wood: u64, blood: u64) -> str {
+    let s = w.sides[0]
+    if s.gold < gold.to_f32() { "gold" } else if s.wood < wood.to_f32() { "timber" } else if s.blood < blood.to_f32() { "blood" } else { "room" }
+}
+priv fn foe_under(t: Table) -> empire.sim.Mark {
+    let owner: u64 = match t.hover {
+        .Unit(r) => { let .Some(i) = empire.sim.unit_of(t.w, r) else { return .None }; t.w.units[i].owner }
+        .House(r) => { let .Some(i) = empire.sim.house_of(t.w, r) else { return .None }; t.w.houses[i].owner }
+        .None => return .None
+    }
+    if empire.sim.foes(0, owner) { t.hover } else { .None }
+}
+
+/// The right button: whatever makes sense for what lies under the pointer.
+pub fn command(mut t: Table) {
+    if t.mode != .None { t.mode = .None; return }
+    let (x, z) = (t.hx, t.hz)
+    if picked_house(t) is .Some(h) {
+        if t.w.houses[h].owner == 0 && empire.sim.trains(t.w.houses[h].kind)[0] != 99 {
+            t.w.houses[h].rally = true
+            t.w.houses[h].rx = x
+            t.w.houses[h].rz = z
+            t.scene.ping(x, z, 0)
+            t.scene.cue(empire.sound.OBEY, 0.0 - 1.0, 0.0, 0.6)
+        }
+        return
+    }
+    let who = hands(t)
+    if who.is_empty() { return }
+    t.scene.cue(empire.sound.OBEY, 0.0 - 1.0, 0.0, 0.8)
+    let foe = foe_under(t)
+    if foe != .None {
+        for i in who { empire.sim.attack(mut t.w, i, foe) }
+        t.scene.ping(x, z, 1)
+        return
+    }
+    t.scene.ping(x, z, 0)
+    let walkers: Vec<u64> = []
+    let house: Option<u64> = match t.hover { .House(r) => empire.sim.house_of(t.w, r), _ => .None }
+    let tree = tree_at(t.w, x, z)
+    for i in who {
+        if t.w.units[i].kind == empire.lore.THRALL {
+            if house is .Some(h) {
+                let q = t.w.houses[h]
+                if q.kind == empire.lore.MINE { empire.sim.gather(mut t.w, i, 1, h); continue }
+                if q.owner == 0 && (q.built < 1.0 || q.hp < empire.lore.house(q.kind).hp) { empire.sim.build(mut t.w, i, h); continue }
+            } else if tree is .Some(n) { empire.sim.gather(mut t.w, i, 2, n); continue }
+        }
+        walkers.push(i)
+    }
+    empire.sim.march(mut t.w, walkers, x, z, .Go)
+}
+
+/// A button on the panel, or its key. The code's hundreds say what sort it is.
+pub fn press(mut t: Table, code: u64) {
+    let arg = code % 100
+    match code / 100 {
+        1 => { // Train.
+            let .Some(h) = picked_house(t) else { return }
+            let k = empire.lore.unit(arg)
+            if !empire.sim.afford(t.w, 0, k.gold, k.wood, k.blood) { refuse(mut t, "Not enough ${short_of(t.w, k.gold, k.wood, k.blood)}."); return }
+            if !empire.sim.room_left(t.w, 0, k.pop) { t.notes.push(Note { text: "No room for more followers. Build a Crypt.", tone: 1, x: 0.0 - 1.0, z: 0.0 }) }
+            if empire.sim.train(mut t.w, h, arg) { t.scene.cue(empire.sound.TICK, 0.0 - 1.0, 0.0, 0.8) } else { refuse(mut t, "The queue is full.") }
+        }
+        2 => { t.mode = .Place { kind: arg }; t.scene.cue(empire.sound.TICK, 0.0 - 1.0, 0.0, 0.7) }
+        3 => { // Study.
+            let s = t.w.sides[0]
+            if s.powers[arg] >= 3 { return }
+            if s.study < 3 { refuse(mut t, "The Sanctum is already at work."); return }
+            if empire.sim.study(mut t.w, 0, arg) { t.scene.cue(empire.sound.TICK, 0.0 - 1.0, 0.0, 0.8) } else { refuse(mut t, "Not enough ${short_of(t.w, empire.lore.power_gold(s.powers[arg]), 0, empire.lore.power_blood(s.powers[arg]))}.") }
+        }
+        4 => { // The Lord's arts.
+            if t.w.sides[0].arts[arg] > 0.0 { refuse(mut t, "That art is not ready yet."); return }
+            t.mode = .Aim { art: arg }
+            if arg == empire.lore.RAISE { let _ = spend(mut t, false) }
+        }
+        5 => {
+            match arg {
+                0 => t.mode = .Assault
+                5 => { if picked_house(t) is .Some(h) { if t.w.houses[h].owner == 0 && t.w.houses[h].kind != empire.lore.CITADEL { t.turn = t.w.houses[h].turn; t.mode = .Move { house: empire.sim.ref_house(t.w, h) }; t.scene.cue(empire.sound.TICK, 0.0 - 1.0, 0.0, 0.7) } } }
+                6 => { t.turn = (t.turn + 1) % 4; t.scene.cue(empire.sound.TICK, 0.0 - 1.0, 0.0, 0.7) }
+                1 => for i in hands(t) { empire.sim.halt(mut t.w, i, .Idle) }
+                2 => for i in hands(t) { empire.sim.halt(mut t.w, i, .Hold) }
+                3 => { if picked_house(t) is .Some(h) { empire.sim.untrain(mut t.w, h) } }
+                4 => { if picked_house(t) is .Some(h) { let q = t.w.houses[h]; if q.owner == 0 && q.kind != empire.lore.CITADEL { if q.built < 1.0 { let k = empire.lore.house(q.kind); t.w.sides[0].gold += k.gold.to_f32() * 0.75; t.w.sides[0].wood += k.wood.to_f32() * 0.75 }; empire.sim.raze(mut t.w, h) } } }
+                _ => {}
+            }
+        }
+        _ => t.mode = .None
+    }
+}
+
+// ---------- the panels ----------
+
+@derive(std.Json)
+pub struct Button { code: u64, name: str, key: str, icon: u64, gold: u64, wood: u64, blood: u64, ok: bool, text: str, wait: f32, full: f32, level: u64 }
+@derive(std.Json)
+pub struct Count { kind: u64, n: u64, hp: f32 }
+@derive(std.Json)
+pub struct Say { text: str, tone: u64, x: f32, z: f32 }
+@derive(std.Json)
+pub struct Goal { text: str, done: bool }
+@derive(std.Json)
+pub struct Rival { name: str, lands: u64, fallen: bool, side: u64 }
+@derive(std.Json)
+pub struct Panel {
+    gold: u64, wood: u64, blood: u64, pop: u64, room: u64
+    lands: u64, clock: f32, night: f32, day: u64, over: u64, kills: u64, losses: u64, seconds: u64
+    title: str, about: str, icon: u64, hp: f32, most: f32, owner: u64, facts: str
+    building: f32, queue: Vec<u64>, progress: f32
+    party: Vec<Count>, buttons: Vec<Button>
+    idle: u64, lord: f32, lord_wait: f32, war: f32, mode: u64, land: str
+    notes: Vec<Say>, goals: Vec<Goal>, rivals: Vec<Rival>
+}
+
+priv fn button(code: u64, name: str, key: str, icon: u64, text: str) -> Button { Button { code: code, name: name.clone(), key: key.clone(), icon: icon, gold: 0, wood: 0, blood: 0, ok: true, text: text.clone(), wait: 0.0, full: 1.0, level: 0 } }
+
+pub fn panel(mut t: Table) -> Panel {
+    // Forget the dead.
+    let kept: Vec<empire.sim.Mark> = []
+    for m in t.picked { if alive(t.w, m) { kept.push(m) } }
+    t.picked = move kept
+    let s = t.w.sides[0]
+    let lands: u64 = 0
+    for l in t.w.lands { if l.owner == 0 { lands += 1 } }
+    let idle: u64 = 0
+    for u in t.w.units { if u.life == .Alive && u.owner == 0 && u.order == .Idle && empire.lore.unit(u.kind).works { idle += 1 } }
+    let lord: f32 = match empire.sim.unit_of(t.w, s.lord) { .Some(i) => t.w.units[i].hp / empire.lore.unit(empire.lore.LORD).hp, .None => 0.0 }
+    let here = t.w.ground.land[empire.sim.at(t.hx, t.hz)].to_u64()
+    let known = empire.sim.explored(t.w, t.hx, t.hz)
+    let p = Panel {
+        gold: s.gold.to_u64(), wood: s.wood.to_u64(), blood: s.blood.to_u64(), pop: s.pop, room: std.num.min(s.room, empire.lore.MAX_POP)
+        lands: lands, clock: (t.w.clock / empire.lore.DAY).fract(), night: empire.sim.night(t.w), day: (t.w.clock / empire.lore.DAY).to_u64() + 1, over: t.w.over, kills: s.kills, losses: s.losses, seconds: t.w.ticks / 20
+        title: "", about: "", icon: 99, hp: 0.0, most: 0.0, owner: 7, facts: "", building: 1.0, queue: [], progress: 0.0
+        party: [], buttons: [], idle: idle, lord: lord, lord_wait: s.lord_wait, war: t.scene.war, mode: match t.mode { .None => 0, .Place { kind: _ } => 1, .Aim { art: _ } => 2, .Assault => 3, .Move { house: _ } => 4 }
+        land: if known { "${empire.lore.land_name(here)}, ${empire.lore.side_name(land_holder(t.w, here))}" } else { "Unknown land" }
+        notes: [], goals: goals(mut t, lands), rivals: []
+    }
+    for q in t.notes { p.notes.push(Say { text: q.text.clone(), tone: q.tone, x: q.x, z: q.z }) }
+    t.notes.clear()
+    for r in 1..4 {
+        let n: u64 = 0
+        for l in t.w.lands { if l.owner == r { n += 1 } }
+        p.rivals.push(Rival { name: empire.lore.side_name(r), lands: n, fallen: t.w.sides[r].fallen, side: r })
+    }
+    if t.picked.len() == 1 { single(t, mut p) } else if t.picked.len() > 1 {
+        p.title = "${t.picked.len()} followers"
+        for m in t.picked {
+            let .Unit(r) = m else { continue }
+            let .Some(i) = empire.sim.unit_of(t.w, r) else { continue }
+            let u = t.w.units[i]
+            let share = u.hp / empire.lore.unit(u.kind).hp
+            let new = true
+            for j in 0..p.party.len() { if p.party[j].kind == u.kind { p.party[j].n += 1; p.party[j].hp += share; new = false } }
+            if new { p.party.push(Count { kind: u.kind, n: 1, hp: share }) }
+        }
+        for j in 0..p.party.len() { p.party[j].hp = p.party[j].hp / p.party[j].n.to_f32() }
+    }
+    buttons(t, mut p)
+    p
+}
+/// Lairs hold their land though they cannot rule it.
+priv fn land_holder(w: empire.sim.World, l: u64) -> u64 {
+    if w.lands[l].owner < 7 { return w.lands[l].owner }
+    for h in w.houses { if h.life == .Alive && h.owner >= 4 && h.owner < 7 && w.ground.land[empire.sim.at(h.x, h.z)].to_u64() == l { return h.owner } }
+    7
+}
+
+priv fn single(t: Table, mut p: Panel) {
+    match t.picked[0] {
+        .Unit(r) => {
+            let .Some(i) = empire.sim.unit_of(t.w, r) else { return }
+            let u = t.w.units[i]
+            let k = empire.lore.unit(u.kind)
+            p.title = empire.lore.unit_name(u.kind)
+            p.about = empire.lore.unit_blurb(u.kind)
+            p.icon = u.kind
+            p.hp = u.hp
+            p.most = k.hp
+            p.owner = u.owner
+            let armour = k.armour + 2.0 * t.w.sides[u.owner].powers[1].to_f32()
+            p.facts = "Strength ${(k.hit * empire.sim.vigour(t.w, u.owner)).round().to_u64()}   Armour ${armour.to_u64()}   Speed ${k.speed.round().to_u64()}"
+            if k.missile != .None { p.facts.push("   Reach ${k.reach.to_u64()}") }
+            if u.loan > 0.0 { p.facts.push("   Fades in ${u.loan.to_u64()} s") }
+        }
+        .House(r) => {
+            let .Some(i) = empire.sim.house_of(t.w, r) else { return }
+            let h = t.w.houses[i]
+            let k = empire.lore.house(h.kind)
+            p.title = empire.lore.house_name(h.kind)
+            p.about = empire.lore.house_blurb(h.kind)
+            p.icon = 22 + h.kind
+            p.owner = h.owner
+            if h.owner != 7 { p.hp = h.hp; p.most = k.hp }
+            if h.kind == empire.lore.MINE { p.facts = "${h.was_busy} of 6 at work" }
+            if h.kind == empire.lore.ALTAR {
+                let l = t.w.ground.land[empire.sim.at(h.x, h.z)].to_u64()
+                p.title = empire.lore.land_name(l)
+                p.facts = "Held by: ${empire.lore.side_name(land_holder(t.w, l))}"
+            }
+            p.building = h.built
+            if h.owner == 0 && h.built >= 1.0 && h.hp < k.hp { p.facts = if h.calm < empire.sim.LULL { "Under attack. Mending is slow." } else { "One thrall mends this in ${(empire.lore.mend_time(h.kind) * (1.0 - h.hp / k.hp)).ceil().to_u64()} s" } }
+            if h.owner == 0 {
+                for q in 0..h.queued { p.queue.push(h.queue[q]) }
+                if h.queued > 0 { p.progress = std.f32.min(h.done / empire.lore.unit(h.queue[0]).train, 1.0) }
+                if h.kind == empire.lore.SANCTUM && t.w.sides[0].study < 3 { p.facts = "Studying ${empire.lore.power_name(t.w.sides[0].study)}, ${35 - std.num.min(t.w.sides[0].studied.to_u64(), 35)} s left" }
+            }
+        }
+        .None => {}
+    }
+}
+
+priv fn buttons(t: Table, mut p: Panel) {
+    let s = t.w.sides[0]
+    if picked_house(t) is .Some(i) {
+        let h = t.w.houses[i]
+        if h.owner != 0 { return }
+        if h.built >= 1.0 {
+            let keys = ["Z", "X", "C"]
+            let list = empire.sim.trains(h.kind)
+            for j in 0..3 {
+                if list[j] == 99 { continue }
+                let k = empire.lore.unit(list[j])
+                let b = button(100 + list[j], empire.lore.unit_name(list[j]), keys[j], list[j], empire.lore.unit_blurb(list[j]))
+                b.gold = k.gold
+                b.wood = k.wood
+                b.blood = k.blood
+                b.ok = empire.sim.afford(t.w, 0, k.gold, k.wood, k.blood)
+                p.buttons.push(move b)
+            }
+            if h.kind == empire.lore.SANCTUM {
+                let more = ["B", "N", "M"]
+                for j in 0..3 {
+                    let level = s.powers[j]
+                    let b = button(300 + j, empire.lore.power_name(j), more[j], 70 + j, empire.lore.power_blurb(j))
+                    b.level = level
+                    if level >= 3 { b.ok = false; b.text.push(" Mastered.") } else {
+                        b.gold = empire.lore.power_gold(level)
+                        b.blood = empire.lore.power_blood(level)
+                        b.ok = s.study >= 3 && empire.sim.afford(t.w, 0, b.gold, 0, b.blood)
+                    }
+                    if s.study == j { b.wait = 35.0 - s.studied; b.full = 35.0 }
+                    p.buttons.push(move b)
+                }
+            }
+            if h.queued > 0 { p.buttons.push(button(503, "Cancel last", "G", 80, "Send the last in the queue away for a full refund.")) }
+        }
+        if h.kind != empire.lore.CITADEL {
+            let b = button(505, "Move or turn", "F", 85, "Set this building up elsewhere on your lands, or turn it where it stands. It stops working until thralls finish it again.")
+            b.gold = empire.lore.move_gold(h.kind)
+            b.wood = empire.lore.move_wood(h.kind)
+            b.ok = empire.sim.afford(t.w, 0, b.gold, b.wood, 0) && h.calm >= empire.sim.LULL
+            p.buttons.push(move b)
+        }
+        turner(t, mut p)
+        if h.kind != empire.lore.CITADEL { p.buttons.push(button(504, "Demolish", "Delete", 81, if h.built < 1.0 { "Stop building and get most of the cost back." } else { "Pull this building down." })) }
+        return
+    }
+    let who = hands(t)
+    if who.is_empty() { return }
+    let work = false
+    let lord = false
+    for i in who { if t.w.units[i].kind == empire.lore.THRALL { work = true }; if t.w.units[i].kind == empire.lore.LORD { lord = true } }
+    if work && !lord {
+        let keys = ["Z", "X", "C", "V"]
+        for j in 1..5 {
+            let k = empire.lore.house(j)
+            let b = button(200 + j, empire.lore.house_name(j), keys[j - 1], 22 + j, empire.lore.house_blurb(j))
+            b.gold = k.gold
+            b.wood = k.wood
+            b.blood = k.blood
+            b.ok = empire.sim.afford(t.w, 0, k.gold, k.wood, k.blood)
+            p.buttons.push(move b)
+        }
+    }
+    if lord {
+        let keys = ["Z", "X", "C"]
+        for j in 0..3 {
+            let b = button(400 + j, empire.lore.art_name(j), keys[j], 73 + j, empire.lore.art_blurb(j))
+            b.blood = empire.lore.art_cost(j)
+            b.wait = s.arts[j]
+            b.full = empire.lore.art_wait(j)
+            b.ok = s.arts[j] <= 0.0 && s.blood >= b.blood.to_f32()
+            p.buttons.push(move b)
+        }
+    }
+    turner(t, mut p)
+    p.buttons.push(button(500, "Attack", "A", 82, "March to a place and fight whatever is met on the way."))
+    p.buttons.push(button(501, "Stop", "S", 83, "Drop what you are doing."))
+    p.buttons.push(button(502, "Hold", "H", 84, "Stand your ground and never give chase."))
+}
+
+/// While a house is being placed, a button turns it.
+priv fn turner(t: Table, mut p: Panel) {
+    let placing = match t.mode { .Place { kind: _ } | .Move { house: _ } => true, _ => false }
+    if placing { p.buttons.push(button(506, "Turn", "R", 86, "Turn the building a quarter.")) }
+}
+
+/// First steps, shown until they are done.
+priv fn goals(mut t: Table, lands: u64) -> Vec<Goal> {
+    let digs = false
+    for u in t.w.units { if u.life == .Alive && u.owner == 0 && u.order == .Gather { digs = true } }
+    let crypt = false
+    let hall = false
+    for h in t.w.houses { if h.owner == 0 && h.life == .Alive && h.built >= 1.0 { if h.kind == empire.lore.CRYPT { crypt = true }; if h.kind == empire.lore.HALL { hall = true } } }
+    let now = [digs, crypt, hall, lands >= 3, t.w.sides[1].fallen || t.w.sides[2].fallen || t.w.sides[3].fallen, t.w.over == 1]
+    for i in 0..6 { if now[i] { t.goals[i] = true } }
+    let text = ["Select thralls, then right-click the gold mine or a tree", "Build a Crypt, to make room for followers", "Build a Hall of Blood, to raise fighters", "Hold 3 lands: stand fighters by an altar", "Destroy a rival's seat of power", "Rule all 16 lands"]
+    let out: Vec<Goal> = []
+    for i in 0..6 { out.push(Goal { text: text[i].clone(), done: t.goals[i] }) }
+    out
+}
+
+/// Turn the world's events into words.
+pub fn hear(mut t: Table, e: empire.sim.Event) {
+    let say: Option<str> = match e.what {
+        .Alarm => .Some(if t.w.lands[e.a].owner == 0 { "${empire.lore.land_name(e.a)} is under attack!" } else { "Your followers are beset in ${empire.lore.land_name(e.a)}!" })
+        .Claimed => { if e.b == 0 { .Some("${empire.lore.land_name(e.a)} is yours.") } else { .None } }
+        .LandLost => .Some("${empire.lore.land_name(e.a)} is lost.")
+        .Howl => .Some("Wolves are hunting tonight.")
+        .Roar => .Some(if e.a == 6 { "The dragon has taken wing." } else { "A troll has left its den." })
+        .Dusk => .Some("Night falls. Your kind grows stronger.")
+        .Dawn => .Some("Dawn breaks. The sun weakens you.")
+        .SideFallen => .Some("The ${empire.lore.side_name(e.a)} have fallen!")
+        .PowerDone => .Some("${empire.lore.power_name(e.a)} is now at level ${e.b}.")
+        .LordFell => .Some("The Lord has fallen. He will rise in 45 seconds.")
+        .LordRose => .Some("The Lord walks again.")
+        .HouseDone => { if e.b == 0 { .Some("${empire.lore.house_name(e.a)} finished.") } else { .None } }
+        .HouseDown => { if e.b >= 4 && e.b < 7 { .Some("${empire.lore.house_name(e.a)} destroyed. The land can now be claimed.") } else if e.b == 0 { .Some("${empire.lore.house_name(e.a)} destroyed.") } else { .None } }
+        _ => .None
+    }
+    let .Some(text) = say else { return }
+    let tone: u64 = match e.what { .Alarm | .LandLost | .Howl | .Roar | .LordFell => 2, .HouseDown => if e.b == 0 { 2 } else { 3 }, .Claimed | .SideFallen | .LordRose | .PowerDone => 3, _ => 0 }
+    let placed = match e.what { .Dusk | .Dawn | .PowerDone => false, _ => true }
+    t.notes.push(Note { text: move text, tone: tone, x: if placed { e.x } else { 0.0 - 1.0 }, z: e.z })
+}

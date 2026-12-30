@@ -1,0 +1,235 @@
+namespace empire.land
+
+// Making the world: sixteen lands around their altars, ridges between them,
+// roads through the passes, lakes, woods and whatever has moved in.
+
+pub const SIZE: u64 = 192
+pub const LEVEL: f32 = -0.55
+
+@derive(Copy)
+pub struct Seat { pub x: f32, pub z: f32 }
+
+@derive(Copy)
+pub struct Tree { pub x: f32, pub z: f32, pub kind: u64, pub wood: u64, pub yaw: f32, pub size: f32, pub fall: f32 }
+@derive(Copy)
+pub struct Prop { pub x: f32, pub z: f32, pub kind: u64, pub yaw: f32, pub size: f32 }
+
+pub struct Ground {
+    /// (SIZE + 1) squared corner heights.
+    pub heights: Vec<f32>
+    pub meadow: Vec<u8>
+    pub forest: Vec<u8>
+    pub snow: Vec<u8>
+    pub ash: Vec<u8>
+    pub road: Vec<u8>
+    pub crag: Vec<u8>
+    pub edge: Vec<u8>
+    pub land: Vec<u8>
+    /// 0 open, 1 cliff, water or boulder, 2 tree, 3 building.
+    pub wall: Vec<u8>
+    pub seats: Vec<Seat>
+    pub trees: Vec<Tree>
+    pub props: Vec<Prop>
+}
+
+priv fn hash(x: i64, z: i64, seed: u64) -> f32 {
+    let n = std.rand.splitmix_word(seed, (x * 73856093 + z * 19349663 + 1000000007).to_u64())
+    (n >> 40).to_f32() / 16777216.0
+}
+/// Smooth noise, 0 to 1.
+pub fn noise(x: f32, z: f32, seed: u64) -> f32 {
+    let (fx, fz) = (x.floor(), z.floor())
+    let (ix, iz) = (fx.to_i64(), fz.to_i64())
+    let (u, w) = (x - fx, z - fz)
+    let (s, t) = (u * u * (3.0 - 2.0 * u), w * w * (3.0 - 2.0 * w))
+    let a = std.f32.lerp(hash(ix, iz, seed), hash(ix + 1, iz, seed), s)
+    let b = std.f32.lerp(hash(ix, iz + 1, seed), hash(ix + 1, iz + 1, seed), s)
+    std.f32.lerp(a, b, t)
+}
+pub fn fbm(x: f32, z: f32, seed: u64) -> f32 {
+    noise(x, z, seed) * 0.53 + noise(x * 2.1, z * 2.1, seed + 1) * 0.27 + noise(x * 4.3, z * 4.3, seed + 2) * 0.13 + noise(x * 8.7, z * 8.7, seed + 3) * 0.07
+}
+
+/// Which side starts in each land; NOBODY for open country.
+pub fn first_owner(i: u64) -> u64 {
+    match i { 0 => 3, 3 => 2, 12 => 0, 15 => 1, 5 | 11 => 4, 2 | 9 => 5, 6 => 6, _ => 7 }
+}
+pub fn capital(i: u64) -> bool { i == 0 || i == 3 || i == 12 || i == 15 }
+
+priv fn near_line(px: f32, pz: f32, a: Seat, b: Seat) -> f32 {
+    let (dx, dz) = (b.x - a.x, b.z - a.z)
+    let t = std.f32.clamp(((px - a.x) * dx + (pz - a.z) * dz) / (dx * dx + dz * dz + 0.0001), 0.0, 1.0)
+    (px - a.x - dx * t).hypot(pz - a.z - dz * t)
+}
+
+pub fn make(seed: u64) -> Ground {
+    let rng = std.rand.seeded(seed)
+    let n = SIZE
+    let seats: Vec<Seat> = []
+    for i in 0..16 {
+        let big = capital(i)
+        let j: f32 = if big { 2.0 } else { 6.0 }
+        let x = 24.0 + (i % 4).to_f32() * 48.0 + rng.range_f32(0.0 - j, j)
+        let z = 24.0 + (i / 4).to_f32() * 48.0 + rng.range_f32(0.0 - j, j)
+        seats.push(Seat { x: x.round(), z: z.round() })
+    }
+    // Roads bend a little on their way between neighbours.
+    let roads: Vec<(Seat, Seat)> = []
+    for i in 0..16 {
+        for j in [i + 1, i + 4] {
+            if j >= 16 || (j == i + 1 && i % 4 == 3) { continue }
+            let (a, b) = (seats[i], seats[j])
+            let bend = rng.range_f32(-7.0, 7.0)
+            let d = (b.x - a.x).hypot(b.z - a.z)
+            let mid = Seat { x: (a.x + b.x) * 0.5 - (b.z - a.z) / d * bend, z: (a.z + b.z) * 0.5 + (b.x - a.x) / d * bend }
+            let last = a
+            for k in 1..9 {
+                let t = k.to_f32() / 8.0
+                let (p, q, r) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t)
+                let next = Seat { x: a.x * p + mid.x * q + b.x * r, z: a.z * p + mid.z * q + b.z * r }
+                roads.push((last, next))
+                last = next
+            }
+        }
+    }
+    // Lakes lie where four lands meet.
+    let lakes: Vec<(Seat, f32)> = []
+    for i in 0..9 {
+        if (i * 5 + seed) % 9 < 5 { lakes.push((Seat { x: 48.0 + (i % 3).to_f32() * 48.0 + rng.range_f32(-4.0, 4.0), z: 48.0 + (i / 3).to_f32() * 48.0 + rng.range_f32(-4.0, 4.0) }, rng.range_f32(7.0, 11.0))) }
+    }
+
+    let g = Ground {
+        heights: Vec.filled<f32>((n + 1) * (n + 1), 0.0)
+        meadow: Vec.filled<u8>(n * n, 0), forest: Vec.filled<u8>(n * n, 0), snow: Vec.filled<u8>(n * n, 0), ash: Vec.filled<u8>(n * n, 0)
+        road: Vec.filled<u8>(n * n, 0), crag: Vec.filled<u8>(n * n, 0), edge: Vec.filled<u8>(n * n, 0), land: Vec.filled<u8>(n * n, 0)
+        wall: Vec.filled<u8>(n * n, 0), seats: [], trees: [], props: []
+    }
+    let far_road = Vec.filled<f32>(n * n, 0.0)
+    let far_seat = Vec.filled<f32>(n * n, 0.0)
+    for z in 0..n + 1 {
+        for x in 0..n + 1 {
+            let (fx, fz) = (x.to_f32(), z.to_f32())
+            // Borders wander: look up the nearest seat from a shaken spot.
+            let wx = fx + (noise(fx * 0.09, fz * 0.09, seed + 11) - 0.5) * 11.0
+            let wz = fz + (noise(fx * 0.09, fz * 0.09, seed + 12) - 0.5) * 11.0
+            let first: f32 = 999.0
+            let second: f32 = 999.0
+            let who: u64 = 0
+            for i in 0..16 {
+                let d = (wx - seats[i].x).hypot(wz - seats[i].z)
+                if d < first { second = first; first = d; who = i } else if d < second { second = d }
+            }
+            let gap = (second - first) * 0.5
+            let true_seat = (fx - seats[who].x).hypot(fz - seats[who].z)
+            let road: f32 = 99.0
+            for r in roads {
+                if (r.0.x - fx).abs() < 22.0 && (r.0.z - fz).abs() < 22.0 { road = std.f32.min(road, near_line(fx, fz, r.0, r.1)) }
+            }
+            road += (noise(fx * 0.3, fz * 0.3, seed + 13) - 0.5) * 1.2
+            let plain = if capital(who) { 17.0 } else { 11.0 }
+            let calm = 1.0 - std.f32.smoothstep(plain, plain + 8.0, true_seat)
+            let hills = fbm(fx * 0.045, fz * 0.045, seed + 20) * 4.4 - 0.9 + fbm(fx * 0.2, fz * 0.2, seed + 30) * 0.5
+            let h = std.f32.lerp(hills, 0.55, calm)
+            h = std.f32.lerp(h, std.f32.max(h * 0.45 + 0.25, 0.1), 1.0 - std.f32.smoothstep(2.0, 6.0, road))
+            // Ridges stand on the borders except where a road goes through.
+            let mask = std.f32.smoothstep(0.36, 0.52, noise(fx * 0.055, fz * 0.055, seed + 40))
+            let ridge = (1.0 - std.f32.smoothstep(0.6, 4.6, gap)) * mask * std.f32.smoothstep(4.2, 7.5, road) * std.f32.smoothstep(plain, plain + 4.0, true_seat)
+            let rim = std.f32.min(std.f32.min(fx, fz), std.f32.min(n.to_f32() - fx, n.to_f32() - fz))
+            let brink = 1.0 - std.f32.smoothstep(1.5, 7.0, rim + noise(fx * 0.15, fz * 0.15, seed + 41) * 3.0)
+            let rough = fbm(fx * 0.24, fz * 0.24, seed + 50)
+            h += ridge * (3.0 + rough * 6.0) + brink * (4.0 + rough * 7.0)
+            for l in lakes {
+                let d = (fx - l.0.x).hypot(fz - l.0.z) + (noise(fx * 0.16, fz * 0.16, seed + 60) - 0.5) * 6.0
+                let dip = (1.0 - std.f32.smoothstep(l.1 * 0.35, l.1 + 3.0, d)) * std.f32.smoothstep(3.4, 7.0, road) * std.f32.smoothstep(plain, plain + 5.0, true_seat)
+                h = std.f32.lerp(h, -2.6, dip)
+            }
+            g.heights[z * (n + 1) + x] = h
+            if x < n && z < n {
+                let at = z * n + x
+                g.land[at] = who.to_u8()
+                g.edge[at] = (std.f32.min(gap / 8.0, 1.0) * 255.0).to_u8()
+                g.crag[at] = (std.f32.min(ridge + brink, 1.0) * 255.0).to_u8()
+                g.road[at] = ((1.0 - std.f32.smoothstep(0.9, 2.3, std.f32.min(road, std.f32.max(true_seat - 4.5, 0.0)))) * 255.0).to_u8()
+                far_road[at] = road
+                far_seat[at] = true_seat
+                // Climate by nearness to the four capitals.
+                let shake = (noise(fx * 0.04, fz * 0.04, seed + 70) - 0.5) * 60.0
+                let (a, b, c, d) = (climate(fx + shake - 24.0, fz - shake - 168.0), climate(fx + shake - 168.0, fz - shake - 168.0), climate(fx + shake - 168.0, fz - shake - 24.0), climate(fx + shake - 24.0, fz - shake - 24.0))
+                let sum = a + b + c + d
+                g.ash[at] = (a / sum * 255.0).to_u8()
+                g.meadow[at] = (b / sum * 255.0).to_u8()
+                g.forest[at] = (c / sum * 255.0).to_u8()
+                g.snow[at] = (d / sum * 255.0).to_u8()
+            }
+        }
+    }
+    // Steep ground and deep water stop everyone on foot.
+    for z in 0..n {
+        for x in 0..n {
+            let i = z * (n + 1) + x
+            let (a, b, c, d) = (g.heights[i], g.heights[i + 1], g.heights[i + n + 1], g.heights[i + n + 2])
+            let hi = std.f32.max(std.f32.max(a, b), std.f32.max(c, d))
+            let lo = std.f32.min(std.f32.min(a, b), std.f32.min(c, d))
+            if hi - lo > 1.15 || lo < LEVEL - 0.25 || x < 3 || z < 3 || x + 3 >= n || z + 3 >= n || (hi > 4.6 && g.crag[z * n + x] > 150) { g.wall[z * n + x] = 1 }
+        }
+    }
+    g.seats = move seats
+    plant(mut g, mut rng, seed, far_road, far_seat)
+    g
+}
+priv fn climate(dx: f32, dz: f32) -> f32 { 1.0 / ((dx.hypot(dz) / 60.0).pow(5.0) + 0.05) }
+
+priv fn plant(mut g: Ground, mut rng: std.rand.Rng, seed: u64, far_road: [f32], far_seat: [f32]) {
+    let n = SIZE
+    for z in 4..n - 4 {
+        for x in 4..n - 4 {
+            let at = z * n + x
+            let (road, seat) = (far_road[at], far_seat[at])
+            let (fx, fz) = (x.to_f32(), z.to_f32())
+            let (meadow, forest, snow, ash) = (g.meadow[at].to_f32() / 255.0, g.forest[at].to_f32() / 255.0, g.snow[at].to_f32() / 255.0, g.ash[at].to_f32() / 255.0)
+            let px = fx + rng.range_f32(0.2, 0.8)
+            let pz = fz + rng.range_f32(0.2, 0.8)
+            let yaw = rng.range_f32(0.0, 6.28)
+            let roll = rng.unit_f32()
+            let main = capital(g.land[at].to_u64())
+            if g.wall[at] != 0 {
+                let crag = g.crag[at] > 90
+                if crag && roll < 0.05 { g.props.push(Prop { x: px, z: pz, kind: empire.nature.CRAG, yaw: yaw, size: rng.range_f32(0.7, 1.4) }) }
+                continue
+            }
+            let clump = noise(fx * 0.085, fz * 0.085, seed + 80)
+            let thick = std.f32.smoothstep(0.52, 0.72, clump) * (0.42 + forest * 0.4 + snow * 0.05 - ash * 0.12)
+            // Every capital has timber within reach of its workers.
+            let clearing = if main { 14.5 } else { 11.0 }
+            if main && seat > 15.0 && seat < 21.0 && noise(fx * 0.12, fz * 0.12, seed + 90) > 0.42 { thick = std.f32.max(thick, 0.5) }
+            if road > 3.0 && seat > clearing && roll < thick {
+                let mix = rng.unit_f32()
+                let kind = if mix < snow { empire.nature.SNOW_PINE } else if mix < snow + ash { empire.nature.DEAD } else if mix < snow + ash + forest { if rng.below(4) == 0 { empire.nature.PINE } else { empire.nature.ELDER } } else if rng.below(3) == 0 { empire.nature.PINE } else { empire.nature.OAK }
+                g.trees.push(Tree { x: px, z: pz, kind: kind, wood: 80, yaw: yaw, size: rng.range_f32(0.75, 1.15), fall: 0.0 })
+                g.wall[at] = 2
+                continue
+            }
+            if road < 1.8 { continue }
+            if seat > 8.0 && roll > 0.988 {
+                g.props.push(Prop { x: px, z: pz, kind: empire.nature.ROCK, yaw: yaw, size: rng.range_f32(0.6, 1.2) })
+                g.wall[at] = 1
+            } else if ash > 0.5 && roll > 0.982 && seat > 9.0 {
+                g.props.push(Prop { x: px, z: pz, kind: empire.nature.GRAVES, yaw: rng.range_f32(-0.3, 0.3), size: rng.range_f32(0.8, 1.05) })
+            } else if roll > 0.976 && first_owner(g.land[at].to_u64()) >= 4 && first_owner(g.land[at].to_u64()) < 7 && seat < 18.0 {
+                g.props.push(Prop { x: px, z: pz, kind: empire.nature.BONES, yaw: yaw, size: rng.range_f32(0.7, 1.3) })
+            } else if roll > 0.1 && roll < 0.1 + (meadow * 0.5 + forest * 0.45 + ash * 0.12 + snow * 0.05) * noise(fx * 0.2, fz * 0.2, seed + 95) {
+                g.props.push(Prop { x: px, z: pz, kind: empire.nature.GRASS, yaw: yaw, size: rng.range_f32(0.7, 1.4) })
+            }
+        }
+    }
+}
+
+/// Height of the ground at a point.
+pub fn height(heights: [f32], x: f32, z: f32) -> f32 {
+    let top = SIZE.to_f32() - 0.001
+    let (cx, cz) = (std.f32.clamp(x, 0.0, top), std.f32.clamp(z, 0.0, top))
+    let (ix, iz) = (cx.to_u64(), cz.to_u64())
+    let (u, w) = (cx - ix.to_f32(), cz - iz.to_f32())
+    let i = iz * (SIZE + 1) + ix
+    std.f32.lerp(std.f32.lerp(heights[i], heights[i + 1], u), std.f32.lerp(heights[i + SIZE + 1], heights[i + SIZE + 2], u), w)
+}

@@ -1,0 +1,449 @@
+namespace empire.geo
+
+// Vectors, transforms and the two mesh builders every model is made with:
+// flat-sided pieces for masonry and steel, and blended blobs for bodies.
+
+pub const PI: f32 = 3.14159265
+
+@derive(Copy)
+pub struct V3 { pub x: f32, pub y: f32, pub z: f32 }
+
+@inline pub fn v(x: f32, y: f32, z: f32) -> V3 { V3 { x: x, y: y, z: z } }
+@inline pub fn V3.add(a: V3, b: V3) -> V3 { v(a.x + b.x, a.y + b.y, a.z + b.z) }
+@inline pub fn V3.sub(a: V3, b: V3) -> V3 { v(a.x - b.x, a.y - b.y, a.z - b.z) }
+@inline pub fn V3.scale(a: V3, k: f32) -> V3 { v(a.x * k, a.y * k, a.z * k) }
+@inline pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline pub fn V3.size(a: V3) -> f32 { a.dot(a).sqrt() }
+@inline pub fn V3.mix(a: V3, b: V3, t: f32) -> V3 { v(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t) }
+/// The point on one side of a body: itself for 1, mirrored for -1.
+@inline pub fn V3.side(a: V3, s: f32) -> V3 { v(a.x * s, a.y, a.z) }
+pub fn V3.cross(a: V3, b: V3) -> V3 { v(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+pub fn V3.unit(a: V3) -> V3 {
+    let n = a.size()
+    if n < 0.000001 { return v(0.0, 1.0, 0.0) }
+    a.scale(1.0 / n)
+}
+
+/// A colour from 0xRRGGBB, in linear light.
+pub fn rgb(hex: u32) -> V3 {
+    v(linear(hex >> 16 & 255), linear(hex >> 8 & 255), linear(hex & 255))
+}
+priv fn linear(c: u32) -> f32 {
+    let x = c.to_f32() / 255.0
+    x.pow(2.2)
+}
+
+/// Rows of a 3x4 matrix.
+@derive(Copy)
+pub struct Mat {
+    pub a: f32, pub b: f32, pub c: f32, pub d: f32
+    pub e: f32, pub f: f32, pub g: f32, pub h: f32
+    pub i: f32, pub j: f32, pub k: f32, pub l: f32
+}
+
+pub fn Mat.id() -> Mat { Mat { a: 1.0, b: 0.0, c: 0.0, d: 0.0, e: 0.0, f: 1.0, g: 0.0, h: 0.0, i: 0.0, j: 0.0, k: 1.0, l: 0.0 } }
+pub fn shift(p: V3) -> Mat { Mat { d: p.x, h: p.y, l: p.z, ..Mat.id() } }
+pub fn stretch(p: V3) -> Mat { Mat { a: p.x, f: p.y, k: p.z, ..Mat.id() } }
+
+/// Turn about x, then y, then z.
+pub fn turn(r: V3) -> Mat {
+    let (sx, cx) = r.x.sin_cos()
+    let (sy, cy) = r.y.sin_cos()
+    let (sz, cz) = r.z.sin_cos()
+    Mat {
+        a: cz * cy, b: cz * sy * sx - sz * cx, c: cz * sy * cx + sz * sx, d: 0.0
+        e: sz * cy, f: sz * sy * sx + cz * cx, g: sz * sy * cx - cz * sx, h: 0.0
+        i: 0.0 - sy, j: cy * sx, k: cy * cx, l: 0.0
+    }
+}
+
+@inline pub fn Mat.times(m: Mat, n: Mat) -> Mat {
+    Mat {
+        a: m.a * n.a + m.b * n.e + m.c * n.i, b: m.a * n.b + m.b * n.f + m.c * n.j, c: m.a * n.c + m.b * n.g + m.c * n.k, d: m.a * n.d + m.b * n.h + m.c * n.l + m.d
+        e: m.e * n.a + m.f * n.e + m.g * n.i, f: m.e * n.b + m.f * n.f + m.g * n.j, g: m.e * n.c + m.f * n.g + m.g * n.k, h: m.e * n.d + m.f * n.h + m.g * n.l + m.h
+        i: m.i * n.a + m.j * n.e + m.k * n.i, j: m.i * n.b + m.j * n.f + m.k * n.j, k: m.i * n.c + m.j * n.g + m.k * n.k, l: m.i * n.d + m.j * n.h + m.k * n.l + m.l
+    }
+}
+@inline pub fn Mat.apply(m: Mat, p: V3) -> V3 {
+    v(m.a * p.x + m.b * p.y + m.c * p.z + m.d, m.e * p.x + m.f * p.y + m.g * p.z + m.h, m.i * p.x + m.j * p.y + m.k * p.z + m.l)
+}
+
+// ---------- surfaces ----------
+
+// What a surface is made of. The shader (web/shaders.js) uses the same numbers.
+pub const CLOTH: f32 = 0.0
+pub const METAL: f32 = 1.0
+pub const STONE: f32 = 2.0
+pub const WOOD: f32 = 3.0
+pub const TILE: f32 = 4.0
+pub const GLOW: f32 = 5.0
+pub const LEAF: f32 = 6.0
+pub const FUR: f32 = 7.0
+pub const SKIN: f32 = 8.0
+/// Cloth dyed in its owner's colour.
+pub const BANNER: f32 = 9.0
+pub const GEM: f32 = 10.0
+pub const SCALE: f32 = 11.0
+pub const BARK: f32 = 12.0
+/// Raw stone, without the courses of a built wall.
+pub const ROCK: f32 = 13.0
+
+/// Numbers per vertex: place 3, normal 3, colour 3, surface, shade, bone, second bone, its weight.
+pub const STRIDE: u64 = 14
+
+pub struct Mesh {
+    pub verts: Vec<f32>
+    pub ids: Vec<u32>
+    pub blobs: Vec<Blob>
+    pub m: Mat
+    pub col: V3
+    pub mat: f32
+    pub bone: f32
+    /// Second bone for flat pieces, and how strongly it pulls (0 to 1).
+    pub other: f32
+    pub pull: f32
+}
+
+/// A rounded limb from `a` to `b`, melting into its neighbours over `k`.
+@derive(Copy)
+pub struct Blob {
+    pub a: V3, pub b: V3, pub ra: f32, pub rb: f32
+    /// Squash of the cross-section along each axis.
+    pub sq: V3
+    pub k: f32, pub col: V3, pub mat: f32, pub bone: f32
+}
+
+pub fn Mesh.new() -> Mesh {
+    Mesh { verts: [], ids: [], blobs: [], m: Mat.id(), col: v(0.5, 0.5, 0.5), mat: STONE, bone: 0.0, other: 0.0, pull: 0.0 }
+}
+pub fn Mesh.paint(mut g: Mesh, hex: u32, mat: f32) { g.col = rgb(hex); g.mat = mat }
+pub fn Mesh.on(mut g: Mesh, bone: u32) { g.bone = bone.to_f32() }
+pub fn Mesh.at(mut g: Mesh, m: Mat) { g.m = m }
+pub fn Mesh.home(mut g: Mesh) { g.m = Mat.id() }
+pub fn Mesh.count(g: Mesh) -> u64 { g.verts.len() / STRIDE }
+
+pub fn Mesh.vert(mut g: Mesh, p: V3, n: V3, shade: f32) -> u32 {
+    let id = g.count().to_u32()
+    let q = g.m.apply(p)
+    let o = g.m.apply(v(0.0, 0.0, 0.0))
+    let w = g.m.apply(n).sub(o).unit()
+    let (c, mat, bone) = (g.col, g.mat, g.bone)
+    let other = if g.pull > 0.0 { g.other } else { bone }
+    let pull = g.pull
+    let row: [f32; 14] = [q.x, q.y, q.z, w.x, w.y, w.z, c.x, c.y, c.z, mat, shade, bone, other, pull]
+    for x in row { g.verts.push(x) }
+    id
+}
+pub fn Mesh.face(mut g: Mesh, a: u32, b: u32, c: u32) { g.ids.push(a); g.ids.push(b); g.ids.push(c) }
+
+pub fn Mesh.tri(mut g: Mesh, a: V3, b: V3, c: V3) {
+    let n = b.sub(a).cross(c.sub(a)).unit()
+    let i = g.vert(a, n, 1.0)
+    let j = g.vert(b, n, 1.0)
+    let k = g.vert(c, n, 1.0)
+    g.face(i, j, k)
+}
+pub fn Mesh.quad(mut g: Mesh, a: V3, b: V3, c: V3, d: V3) { g.quad_shaded(a, b, c, d, 1.0, 1.0) }
+
+/// `low` shades a and b, `high` shades c and d.
+pub fn Mesh.quad_shaded(mut g: Mesh, a: V3, b: V3, c: V3, d: V3, low: f32, high: f32) {
+    let n = c.sub(a).cross(d.sub(b)).unit()
+    let i = g.vert(a, n, low)
+    let j = g.vert(b, n, low)
+    let k = g.vert(c, n, high)
+    let l = g.vert(d, n, high)
+    g.face(i, j, k)
+    g.face(i, k, l)
+}
+
+/// A block standing on `y`, its top narrowed by `taper`. Walls darken toward their foot.
+pub fn Mesh.block(mut g: Mesh, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, taper: f32) {
+    let (hw, hd) = (w * 0.5, d * 0.5)
+    let (tw, td) = (hw * taper, hd * taper)
+    let lo: [V3; 4] = [v(x - hw, y, z + hd), v(x + hw, y, z + hd), v(x + hw, y, z - hd), v(x - hw, y, z - hd)]
+    let hi: [V3; 4] = [v(x - tw, y + h, z + td), v(x + tw, y + h, z + td), v(x + tw, y + h, z - td), v(x - tw, y + h, z - td)]
+    let foot: f32 = if y < 0.3 { 0.45 } else { 0.8 }
+    for i in 0..4 {
+        let j = (i + 1) % 4
+        g.quad_shaded(lo[i], lo[j], hi[j], hi[i], foot, 1.0)
+    }
+    g.quad(hi[0], hi[1], hi[2], hi[3])
+    if y > 0.3 { g.quad_shaded(lo[0], lo[1], lo[2], lo[3], 0.5, 0.5) }
+}
+
+/// A drum, cone or many-sided tower standing on `y`.
+pub fn Mesh.drum(mut g: Mesh, x: f32, y: f32, z: f32, r0: f32, r1: f32, h: f32, sides: u64, round: bool) {
+    let step = PI * 2.0 / sides.to_f32()
+    let slope = (r0 - r1) / std.f32.max(h, 0.001)
+    let foot: f32 = if y < 0.3 { 0.45 } else { 0.8 }
+    for i in 0..sides {
+        let a = (i.to_f32() + 0.5) * step
+        let b = a + step
+        let (sa, ca) = a.sin_cos()
+        let (sb, cb) = b.sin_cos()
+        let p = v(x + ca * r0, y, z + sa * r0)
+        let q = v(x + cb * r0, y, z + sb * r0)
+        let s = v(x + cb * r1, y + h, z + sb * r1)
+        let t = v(x + ca * r1, y + h, z + sa * r1)
+        if round {
+            let na = v(ca, slope, sa).unit()
+            let nb = v(cb, slope, sb).unit()
+            let i0 = g.vert(p, na, foot)
+            let i1 = g.vert(q, nb, foot)
+            let i2 = g.vert(s, nb, 1.0)
+            let i3 = g.vert(t, na, 1.0)
+            g.face(i0, i1, i2)
+            g.face(i0, i2, i3)
+        } else {
+            g.quad_shaded(p, q, s, t, foot, 1.0)
+        }
+        if r1 > 0.02 { g.tri(t, s, v(x, y + h, z)) }
+    }
+}
+
+/// A round bar between two points.
+pub fn Mesh.bar(mut g: Mesh, a: V3, b: V3, ra: f32, rb: f32, sides: u64) {
+    let d = b.sub(a).unit()
+    let up = if d.y.abs() > 0.9 { v(1.0, 0.0, 0.0) } else { v(0.0, 1.0, 0.0) }
+    let s = d.cross(up).unit()
+    let t = d.cross(s)
+    for i in 0..sides {
+        let (s0, c0) = (i.to_f32() * PI * 2.0 / sides.to_f32()).sin_cos()
+        let (s1, c1) = ((i + 1).to_f32() * PI * 2.0 / sides.to_f32()).sin_cos()
+        let n0 = s.scale(c0).add(t.scale(s0))
+        let n1 = s.scale(c1).add(t.scale(s1))
+        let i0 = g.vert(a.add(n0.scale(ra)), n0, 1.0)
+        let i1 = g.vert(a.add(n1.scale(ra)), n1, 1.0)
+        let i2 = g.vert(b.add(n1.scale(rb)), n1, 1.0)
+        let i3 = g.vert(b.add(n0.scale(rb)), n0, 1.0)
+        g.face(i0, i1, i2)
+        g.face(i0, i2, i3)
+    }
+}
+
+/// A pitched roof whose ridge runs along x, with closed gables.
+pub fn Mesh.roof(mut g: Mesh, x: f32, y: f32, z: f32, w: f32, h: f32, d: f32, wall: u32) {
+    let (hw, hd) = (w * 0.5, d * 0.5)
+    // The slopes sag a little: a real roof is not a ruler-straight prism.
+    let bend: f32 = 0.44
+    for side in 0..2 {
+        let s: f32 = if side == 0 { 1.0 } else { 0.0 - 1.0 }
+        let eave_l = v(x - hw, y, z + hd * s)
+        let eave_r = v(x + hw, y, z + hd * s)
+        let mid_l = v(x - hw, y + h * bend, z + hd * 0.5 * s)
+        let mid_r = v(x + hw, y + h * bend, z + hd * 0.5 * s)
+        g.quad_shaded(eave_l, eave_r, mid_r, mid_l, 0.8, 0.95)
+        g.quad_shaded(mid_l, mid_r, v(x + hw, y + h, z), v(x - hw, y + h, z), 0.95, 1.0)
+        let lip = v(0.0, 0.0 - 0.1, 0.0)
+        g.quad_shaded(eave_l, eave_r, eave_r.add(lip), eave_l.add(lip), 0.6, 0.5)
+    }
+    let (col, mat) = (g.col, g.mat)
+    g.paint(wall, STONE)
+    for side in 0..2 {
+        let e = if side == 0 { x - hw * 0.94 } else { x + hw * 0.94 }
+        g.tri(v(e, y, z - hd * 0.92), v(e, y, z + hd * 0.92), v(e, y + h * 0.95, z))
+    }
+    g.col = col
+    g.mat = mat
+}
+
+/// A pointed gothic window or door on a wall facing `face` (0 is +z, turning a quarter each).
+pub fn Mesh.lancet(mut g: Mesh, x: f32, y: f32, z: f32, w: f32, h: f32, face: f32, glow: u32, frame: u32) {
+    let old = g.m
+    let (col, mat) = (g.col, g.mat)
+    g.m = old.times(shift(v(x, y, z))).times(turn(v(0.0, face, 0.0)))
+    let hw = w * 0.5
+    let arch: [(f32, f32); 7] = [(0.0 - hw, 0.0), (0.0 - hw, h * 0.6), (0.0 - hw * 0.62, h * 0.84), (0.0, h), (hw * 0.62, h * 0.84), (hw, h * 0.6), (hw, 0.0)]
+    g.paint(glow, if glow < 0x202020 { WOOD } else { GLOW })
+    for i in 0..6 { g.tri(v(0.0, 0.0, 0.03), v(arch[i].0, arch[i].1, 0.03), v(arch[i + 1].0, arch[i + 1].1, 0.03)) }
+    g.paint(frame, STONE)
+    let t = std.f32.max(0.05, w * 0.16)
+    for i in 0..6 { g.bar(v(arch[i].0, arch[i].1, 0.04), v(arch[i + 1].0, arch[i + 1].1, 0.04), t, t, 4) }
+    if w > 0.3 { g.bar(v(0.0, 0.0, 0.05), v(0.0, h, 0.05), t * 0.45, t * 0.45, 4) }
+    g.m = old
+    g.col = col
+    g.mat = mat
+}
+
+/// Merlons around the top of a square wall.
+pub fn Mesh.crenels(mut g: Mesh, x: f32, y: f32, z: f32, w: f32, d: f32, n: u64, size: f32) {
+    for i in 0..n {
+        let t = (i.to_f32() + 0.5) / n.to_f32() - 0.5
+        g.block(x + t * w, y, z + d * 0.5, size, size * 1.3, size * 0.7, 0.92)
+        g.block(x + t * w, y, z - d * 0.5, size, size * 1.3, size * 0.7, 0.92)
+        g.block(x + w * 0.5, y, z + t * d, size * 0.7, size * 1.3, size, 0.92)
+        g.block(x - w * 0.5, y, z + t * d, size * 0.7, size * 1.3, size, 0.92)
+    }
+}
+/// Merlons around a round tower.
+pub fn Mesh.ring(mut g: Mesh, x: f32, y: f32, z: f32, r: f32, n: u64, size: f32) {
+    let old = g.m
+    for i in 0..n {
+        let a = i.to_f32() * PI * 2.0 / n.to_f32()
+        g.m = old.times(shift(v(x, y, z))).times(turn(v(0.0, a, 0.0)))
+        g.block(0.0, 0.0, r, size, size * 1.3, size * 0.7, 0.9)
+    }
+    g.m = old
+}
+
+// ---------- bodies ----------
+
+pub fn Mesh.limb(mut g: Mesh, a: V3, b: V3, ra: f32, rb: f32) { g.lump(a, b, ra, rb, v(1.0, 1.0, 1.0), 0.05) }
+pub fn Mesh.ball(mut g: Mesh, a: V3, r: f32) { g.lump(a, a, r, r, v(1.0, 1.0, 1.0), 0.04) }
+pub fn Mesh.lump(mut g: Mesh, a: V3, b: V3, ra: f32, rb: f32, sq: V3, k: f32) {
+    let (col, mat, bone) = (g.col, g.mat, g.bone)
+    g.blobs.push(Blob { a: a, b: b, ra: ra, rb: rb, sq: sq, k: k, col: col, mat: mat, bone: bone })
+}
+
+@inline
+priv fn Blob.dist(o: Blob, p: V3) -> f32 {
+    let q = v((p.x - o.a.x) / o.sq.x, (p.y - o.a.y) / o.sq.y, (p.z - o.a.z) / o.sq.z)
+    let d = v((o.b.x - o.a.x) / o.sq.x, (o.b.y - o.a.y) / o.sq.y, (o.b.z - o.a.z) / o.sq.z)
+    let dd = d.dot(d)
+    let h = if dd < 0.0000001 { 0.0 } else { std.f32.min(std.f32.max(q.dot(d) / dd, 0.0), 1.0) }
+    let e = q.sub(d.scale(h))
+    let least = std.f32.min(o.sq.x, std.f32.min(o.sq.y, o.sq.z))
+    (e.size() - (o.ra + (o.rb - o.ra) * h)) * least
+}
+@inline
+priv fn melt(a: f32, b: f32, k: f32) -> f32 {
+    let h = std.f32.max(k - (a - b).abs(), 0.0) / k
+    std.f32.min(a, b) - h * h * k * 0.25
+}
+priv fn field(blobs: [Blob], p: V3) -> f32 {
+    let d: f32 = 9.0
+    for o in blobs { d = melt(d, o.dist(p), o.k) }
+    d
+}
+
+/// Turn the blobs into a smooth surface (naive surface nets) with cells of `cell`.
+pub fn Mesh.sculpt(mut g: Mesh, cell: f32) {
+    if g.blobs.is_empty() { return }
+    let blobs = std.mem.take(mut g.blobs)
+    let lo = v(99.0, 99.0, 99.0)
+    let hi = v(-99.0, -99.0, -99.0)
+    for o in blobs {
+        let r = std.f32.max(o.ra, o.rb)
+        let big = std.f32.max(o.sq.x, std.f32.max(o.sq.y, o.sq.z))
+        let s = r * big + cell * 2.0
+        lo = v(std.f32.min(lo.x, std.f32.min(o.a.x, o.b.x) - s), std.f32.min(lo.y, std.f32.min(o.a.y, o.b.y) - s), std.f32.min(lo.z, std.f32.min(o.a.z, o.b.z) - s))
+        hi = v(std.f32.max(hi.x, std.f32.max(o.a.x, o.b.x) + s), std.f32.max(hi.y, std.f32.max(o.a.y, o.b.y) + s), std.f32.max(hi.z, std.f32.max(o.a.z, o.b.z) + s))
+    }
+    let nx = ((hi.x - lo.x) / cell).to_u64() + 2
+    let ny = ((hi.y - lo.y) / cell).to_u64() + 2
+    let nz = ((hi.z - lo.z) / cell).to_u64() + 2
+    let f = Vec.filled<f32>(nx * ny * nz, 9.0)
+    // Each blob only touches the grid near itself.
+    for o in blobs {
+        let big = std.f32.max(o.sq.x, std.f32.max(o.sq.y, o.sq.z))
+        let s = std.f32.max(o.ra, o.rb) * big + o.k + cell * 2.0
+        let x0 = down((std.f32.min(o.a.x, o.b.x) - s - lo.x) / cell)
+        let y0 = down((std.f32.min(o.a.y, o.b.y) - s - lo.y) / cell)
+        let z0 = down((std.f32.min(o.a.z, o.b.z) - s - lo.z) / cell)
+        let x1 = std.num.min(down((std.f32.max(o.a.x, o.b.x) + s - lo.x) / cell) + 1, nx)
+        let y1 = std.num.min(down((std.f32.max(o.a.y, o.b.y) + s - lo.y) / cell) + 1, ny)
+        let z1 = std.num.min(down((std.f32.max(o.a.z, o.b.z) + s - lo.z) / cell) + 1, nz)
+        for z in z0..z1 {
+            for y in y0..y1 {
+                let row = (z * ny + y) * nx
+                for x in x0..x1 {
+                    let p = v(lo.x + x.to_f32() * cell, lo.y + y.to_f32() * cell, lo.z + z.to_f32() * cell)
+                    f[row + x] = melt(f[row + x], o.dist(p), o.k)
+                }
+            }
+        }
+    }
+    let none: u32 = 0xFFFFFFFF
+    let made = Vec.filled<u32>(nx * ny * nz, none)
+    let corners: [(u64, u64, u64); 8] = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1)]
+    let edges: [(u64, u64); 12] = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)]
+    for z in 0..nz - 1 {
+        for y in 0..ny - 1 {
+            for x in 0..nx - 1 {
+                let at = (z * ny + y) * nx + x
+                let c: [f32; 8] = [f[at], f[at + 1], f[at + nx], f[at + nx + 1], f[at + nx * ny], f[at + nx * ny + 1], f[at + nx * ny + nx], f[at + nx * ny + nx + 1]]
+                let inside: u64 = 0
+                for d in c { if d < 0.0 { inside += 1 } }
+                if inside == 0 || inside == 8 { continue }
+                let sum = v(0.0, 0.0, 0.0)
+                let n: f32 = 0.0
+                for e in edges {
+                    let (d0, d1) = (c[e.0], c[e.1])
+                    if (d0 < 0.0) == (d1 < 0.0) { continue }
+                    let t = d0 / (d0 - d1)
+                    let (a, b) = (corners[e.0], corners[e.1])
+                    let p = v(a.0.to_f32(), a.1.to_f32(), a.2.to_f32())
+                    let q = v(b.0.to_f32(), b.1.to_f32(), b.2.to_f32())
+                    sum = sum.add(p.mix(q, t))
+                    n += 1.0
+                }
+                let local = sum.scale(1.0 / n)
+                let p = v(lo.x + (x.to_f32() + local.x) * cell, lo.y + (y.to_f32() + local.y) * cell, lo.z + (z.to_f32() + local.z) * cell)
+                made[at] = g.skin(blobs, p, cell)
+            }
+        }
+    }
+    let up = nx
+    let deep = nx * ny
+    for z in 1..nz - 1 {
+        for y in 1..ny - 1 {
+            for x in 1..nx - 1 {
+                let at = (z * ny + y) * nx + x
+                let here = f[at] < 0.0
+                if here != (f[at + 1] < 0.0) { g.patch(made[at], made[at - up], made[at - up - deep], made[at - deep]) }
+                if here != (f[at + up] < 0.0) { g.patch(made[at], made[at - 1], made[at - 1 - deep], made[at - deep]) }
+                if here != (f[at + deep] < 0.0) { g.patch(made[at], made[at - 1], made[at - 1 - up], made[at - up]) }
+            }
+        }
+    }
+}
+priv fn down(x: f32) -> u64 { if x < 0.0 { 0 } else { x.to_u64() } }
+
+priv fn Mesh.patch(mut g: Mesh, a: u32, b: u32, c: u32, d: u32) {
+    let none: u32 = 0xFFFFFFFF
+    if a == none || b == none || c == none || d == none { return }
+    g.face(a, b, c)
+    g.face(a, c, d)
+}
+
+/// One surface point: its slope, how hidden it is, its colour and which bones pull it.
+priv fn Mesh.skin(mut g: Mesh, blobs: [Blob], p: V3, cell: f32) -> u32 {
+    let e = cell * 0.6
+    let k0 = field(blobs, v(p.x + e, p.y - e, p.z - e))
+    let k1 = field(blobs, v(p.x - e, p.y - e, p.z + e))
+    let k2 = field(blobs, v(p.x - e, p.y + e, p.z - e))
+    let k3 = field(blobs, v(p.x + e, p.y + e, p.z + e))
+    let n = v(k0 - k1 - k2 + k3, k2 + k3 - k0 - k1, k1 + k3 - k0 - k2).unit()
+    let near = cell * 3.0
+    let far = cell * 8.0
+    let open = field(blobs, p.add(n.scale(near))) / near * 0.55 + field(blobs, p.add(n.scale(far))) / far * 0.45
+    let shade = std.f32.clamp(open, 0.12, 1.0)
+    let first: u64 = 0
+    let best: f32 = 99.0
+    let col = v(0.0, 0.0, 0.0)
+    let total: f32 = 0.0
+    for i in 0..blobs.len() {
+        let d = blobs[i].dist(p)
+        if d < best { best = d; first = i }
+        let w = (0.0 - (std.f32.max(d, 0.0 - 0.1) / (cell * 0.2))).exp()
+        col = col.add(blobs[i].col.scale(w))
+        total += w
+    }
+    let bone = blobs[first].bone
+    let other = bone
+    let second: f32 = 99.0
+    for o in blobs {
+        if o.bone != bone {
+            let d = o.dist(p)
+            if d < second { second = d; other = o.bone }
+        }
+    }
+    let pull = 0.5 * std.f32.clamp(1.0 - (second - best) / (cell * 4.0), 0.0, 1.0)
+    let c = if total > 0.0 { col.scale(1.0 / total) } else { blobs[first].col }
+    let id = g.count().to_u32()
+    let q = g.m.apply(p)
+    let w = g.m.apply(n).sub(v(g.m.d, g.m.h, g.m.l)).unit()
+    let row: [f32; 14] = [q.x, q.y, q.z, w.x, w.y, w.z, c.x, c.y, c.z, blobs[first].mat, shade, bone, other, pull]
+    for x in row { g.verts.push(x) }
+    id
+}

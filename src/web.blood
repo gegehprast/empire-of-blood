@@ -1,0 +1,201 @@
+namespace empire.web
+
+// Everything the page can call. Results go into buffers the page lends.
+
+pub const UNITS: u32 = 22
+pub const BUILDINGS: u32 = 22
+
+/// Kept across calls: the skeletons made along with the creatures' models.
+struct Workshop { rigs: Vec<empire.figures.Rig> }
+
+@export("eb_workshop")
+pub fn workshop() -> u64 { std.hot.box_new(Workshop { rigs: [] }) }
+
+/// Make model `kind`: 22 creatures (in order, for their skeletons), then 22
+/// buildings, then trees, rocks, gear and shafts.
+@export("eb_model")
+pub fn model(shop: u64, kind: u32) -> u64 {
+    if kind < UNITS {
+        let empire.figures.Figure { mesh, rig } = empire.figures.figure(kind.to_u64())
+        std.hot.with_box_mut(shop) { mut s: Workshop => if s.rigs.len() == kind.to_u64() { s.rigs.push(rig.clone()) } }
+        return std.hot.box_new(mesh)
+    }
+    if kind < UNITS + BUILDINGS { return std.hot.box_new(empire.masonry.building((kind - UNITS).to_u64())) }
+    let k = (kind - UNITS - BUILDINGS).to_u64()
+    if k >= 10 { return std.hot.box_new(empire.nature.shaft(k == 11)) }
+    std.hot.box_new(empire.nature.thing(k))
+}
+@export("eb_model_size")
+pub fn model_size(h: u64, ids: bool) -> u32 {
+    std.hot.with_box(h) { g: empire.geo.Mesh => if ids { g.ids.len().to_u32() } else { g.verts.len().to_u32() } }
+}
+@export("eb_model_take")
+pub fn model_take(h: u64, mut verts: [f32], mut ids: [u32]) {
+    std.hot.with_box(h) { g: empire.geo.Mesh =>
+        for i in 0..std.num.min(verts.len(), g.verts.len()) { verts[i] = g.verts[i] }
+        for i in 0..std.num.min(ids.len(), g.ids.len()) { ids[i] = g.ids[i] }
+    }
+    std.hot.box_drop<empire.geo.Mesh>(h)
+}
+/// One pose on its own, for the portraits: 240 numbers.
+@export("eb_pose")
+pub fn pose(shop: u64, kind: u32, clip: u32, t: f32, mut out: [f32]) {
+    std.hot.with_box(shop) { s: Workshop =>
+        let row: Vec<f32> = []
+        let c = match clip { 1 => empire.figures.Clip.Walk, 2 => empire.figures.Clip.Strike, 3 => empire.figures.Clip.Work, 4 => empire.figures.Clip.Cast, 5 => empire.figures.Clip.Die, _ => empire.figures.Clip.Idle }
+        empire.figures.pose(s.rigs[kind.to_u64()], c, t, mut row)
+        for i in 0..std.num.min(row.len(), out.len()) { out[i] = row[i] }
+    }
+}
+
+// ---------- sound, made in a worker ----------
+
+@export("eb_sound_length")
+pub fn sound_length(id: u32) -> f32 { empire.sound.length(id.to_u64()) }
+@export("eb_sound")
+pub fn sound(id: u32, rate: f32, mut out: [f32]) { empire.sound.shot(id.to_u64(), rate, mut out) }
+@export("eb_music_length")
+pub fn music_length(which: u32) -> f32 { empire.organ.seconds(which.to_u64()) }
+@export("eb_music")
+pub fn music(which: u32, rate: f32, mut left: [f32], mut right: [f32]) { empire.organ.render(which.to_u64(), rate, mut left, mut right) }
+
+// ---------- the game ----------
+
+@export("eb_new")
+pub fn create(shop: u64, seed: u32, level: u32) -> u64 {
+    let rigs = std.hot.with_box(shop) { s: Workshop => s.rigs.clone() }
+    std.hot.box_new(empire.table.Table.new(seed.to_u64(), level.to_u64(), rigs))
+}
+@export("eb_free")
+pub fn free(h: u64) { std.hot.box_drop<empire.table.Table>(h) }
+
+/// The unchanging land: 0 heights, 1 and 2 ground mixes (RGBA), 3 land numbers.
+@export("eb_heights")
+pub fn heights(h: u64, mut out: [f32]) { std.hot.with_box(h) { t: empire.table.Table => for i in 0..std.num.min(out.len(), t.w.ground.heights.len()) { out[i] = t.w.ground.heights[i] } } }
+@export("eb_ground")
+pub fn ground(h: u64, which: u32, mut out: [u8]) {
+    std.hot.with_box(h) { t: empire.table.Table =>
+        let g = t.w.ground
+        let n = g.land.len()
+        for i in 0..n {
+            match which {
+                1 => { if i * 4 + 3 < out.len() { out[i * 4] = g.meadow[i]; out[i * 4 + 1] = g.forest[i]; out[i * 4 + 2] = g.snow[i]; out[i * 4 + 3] = g.ash[i] } }
+                2 => { if i * 4 + 3 < out.len() { out[i * 4] = g.road[i]; out[i * 4 + 1] = g.crag[i]; out[i * 4 + 2] = g.edge[i]; out[i * 4 + 3] = 255 } }
+                _ => { if i < out.len() { out[i] = g.land[i] } }
+            }
+        }
+    }
+}
+
+/// Run the world forward `ticks` steps, turning its events into sparks, sounds and words.
+@export("eb_tick")
+pub fn tick(h: u64, ticks: u32) {
+    std.hot.with_box_mut(h) { mut t: empire.table.Table =>
+        for _ in 0..ticks {
+            empire.sim.tick(mut t.w)
+            let events = std.mem.take(mut t.w.events)
+            for e in events {
+                empire.scene.show(mut t.scene, t.w, e)
+                empire.table.hear(mut t, e)
+            }
+        }
+    }
+}
+/// Lay out a frame for the window x0..x1, z0..z1 of the land.
+@export("eb_frame")
+pub fn frame(h: u64, dt: f32, between: f32, x0: f32, z0: f32, x1: f32, z1: f32) {
+    std.hot.with_box_mut(h) { mut t: empire.table.Table =>
+        let mode = t.mode
+        let turn = t.turn
+        let (hx, hz) = (t.hx, t.hz)
+        empire.scene.frame(mut t.scene, t.w, t.picked, mode, turn, hx, hz, std.f32.max(dt, 0.0001), between, empire.scene.Window { x0: x0, z0: z0, x1: x1, z1: z1 })
+    }
+}
+priv fn part(s: empire.scene.Scene, which: u32) -> [f32] {
+    match which { 0 => s.inst, 1 => s.lists, 2 => s.poses, 3 => s.marks, 4 => s.sparks, 5 => s.bars, 6 => s.lamp_at, 7 => s.lamp_col, 8 => s.owners, 9 => s.spread, _ => s.cues }
+}
+@export("eb_part_size")
+pub fn part_size(h: u64, which: u32) -> u32 { std.hot.with_box(h) { t: empire.table.Table => part(t.scene, which).len().to_u32() } }
+@export("eb_part")
+pub fn part_take(h: u64, which: u32, mut out: [f32]) {
+    std.hot.with_box(h) { t: empire.table.Table => let p = part(t.scene, which); for i in 0..std.num.min(out.len(), p.len()) { out[i] = p[i] } }
+    if which == 10 { std.hot.with_box_mut(h) { mut t: empire.table.Table => t.scene.cues.clear() } }
+}
+@export("eb_fog")
+pub fn fog(h: u64, mut out: [u8]) { std.hot.with_box(h) { t: empire.table.Table => for i in 0..std.num.min(out.len(), t.scene.fog.len()) { out[i] = (t.scene.fog[i] * 255.0).to_u8() } } }
+@export("eb_chart")
+pub fn chart(h: u64, mut out: [u8]) {
+    let made = std.hot.with_box_mut(h) { mut t: empire.table.Table =>
+        let map = Vec.filled<u8>(192 * 192 * 4, 0)
+        empire.scene.chart(mut t.scene, t.w, mut map)
+        map
+    }
+    for i in 0..std.num.min(out.len(), made.len()) { out[i] = made[i] }
+}
+@export("eb_night")
+pub fn night(h: u64) -> f32 { std.hot.with_box(h) { t: empire.table.Table => empire.sim.night(t.w) } }
+@export("eb_clock")
+pub fn clock(h: u64) -> f32 { std.hot.with_box(h) { t: empire.table.Table => (t.w.clock / empire.lore.DAY).fract() } }
+@export("eb_height")
+pub fn height(h: u64, x: f32, z: f32) -> f32 { std.hot.with_box(h) { t: empire.table.Table => empire.land.height(t.w.ground.heights, x, z) } }
+/// Where the player's Citadel stands: 0 across, 1 down. 2 and 3 give the Lord, or -1.
+@export("eb_home")
+pub fn home(h: u64, which: u32) -> f32 {
+    std.hot.with_box(h) { t: empire.table.Table =>
+        let at = if empire.sim.unit_of(t.w, t.w.sides[0].lord) is .Some(i) { (t.w.units[i].x, t.w.units[i].z) } else { (0.0f32 - 1.0, 0.0f32 - 1.0) }
+        match which { 0 => t.w.lands[12].x, 1 => t.w.lands[12].z, 2 => at.0, _ => at.1 }
+    }
+}
+
+// ---------- the player's hand ----------
+
+@export("eb_hover")
+pub fn hover(h: u64, ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32) -> u32 {
+    std.hot.with_box_mut(h) { mut t: empire.table.Table => empire.table.hover(mut t, empire.table.Ray { ox: ox, oy: oy, oz: oz, dx: dx, dy: dy, dz: dz }).to_u32() }
+}
+/// Point straight at a spot of land, as from the small map.
+@export("eb_aim")
+pub fn aim(h: u64, x: f32, z: f32) { std.hot.with_box_mut(h) { mut t: empire.table.Table => t.hx = x; t.hz = z; t.hover = .None } }
+@export("eb_choose")
+pub fn choose(h: u64, ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32, add: bool, alike: bool, view: [f32]) {
+    std.hot.with_box_mut(h) { mut t: empire.table.Table => empire.table.choose(mut t, empire.table.Ray { ox: ox, oy: oy, oz: oz, dx: dx, dy: dy, dz: dz }, add, alike, view) }
+}
+@export("eb_sweep")
+pub fn sweep(h: u64, view: [f32], x0: f32, y0: f32, x1: f32, y1: f32, add: bool) { std.hot.with_box_mut(h) { mut t: empire.table.Table => if view.len() == 16 { empire.table.sweep(mut t, view, x0, y0, x1, y1, add) } } }
+/// The left button in a mode: true when it was used up.
+@export("eb_spend")
+pub fn spend(h: u64, keep: bool) -> bool { std.hot.with_box_mut(h) { mut t: empire.table.Table => empire.table.spend(mut t, keep) } }
+@export("eb_command")
+pub fn command(h: u64) { std.hot.with_box_mut(h) { mut t: empire.table.Table => empire.table.command(mut t) } }
+@export("eb_press")
+pub fn press(h: u64, code: u32) { std.hot.with_box_mut(h) { mut t: empire.table.Table => empire.table.press(mut t, code.to_u64()) } }
+@export("eb_group")
+pub fn group(h: u64, n: u32, keep: bool) { std.hot.with_box_mut(h) { mut t: empire.table.Table => empire.table.group(mut t, n.to_u64(), keep) } }
+/// Choose all selected of one kind.
+@export("eb_only")
+pub fn only(h: u64, kind: u32) {
+    std.hot.with_box_mut(h) { mut t: empire.table.Table =>
+        let kept: Vec<empire.sim.Mark> = []
+        for m in t.picked { if m is .Unit(r) { if empire.sim.unit_of(t.w, r) is .Some(i) { if t.w.units[i].kind == kind.to_u64() { kept.push(m) } } } }
+        t.picked = kept.clone()
+    }
+}
+/// Everything the panels show, as JSON. Returns its length; notes are handed over once.
+@export("eb_panel")
+pub fn panel(h: u64, mut out: [u8]) -> u32 {
+    let text = std.hot.with_box_mut(h) { mut t: empire.table.Table => std.json.encode(empire.table.panel(mut t)) }
+    let b: [u8] = text
+    if b.len() > out.len() { return 0 }
+    for i in 0..b.len() { out[i] = b[i] }
+    b.len().to_u32()
+}
+/// The middle of what is selected: 0 across, 1 down, or -1 when nothing is.
+@export("eb_middle")
+pub fn middle(h: u64, which: u32) -> f32 {
+    std.hot.with_box(h) { t: empire.table.Table =>
+        let sum: f32 = 0.0
+        let who = empire.table.hands(t)
+        for i in who { sum += if which == 0 { t.w.units[i].x } else { t.w.units[i].z } }
+        if who.is_empty() { 0.0 - 1.0 } else { sum / who.len().to_f32() }
+    }
+}
