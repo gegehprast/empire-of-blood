@@ -876,6 +876,44 @@ priv fn comrade(w: World, i: u64, u: Unit) -> Mark {
     found
 }
 
+/// Whether a side holds the land at a spot.
+priv fn ours(w: World, side: u64, x: f32, z: f32) -> bool { w.lands[w.ground.land[at(x, z)].to_u64()].owner == side }
+/// Whether someone at home should fight its target: it stands on their land, or can be struck
+/// without a step, or is itself striking at them or theirs from beyond the border.
+priv fn worth(w: World, u: Unit, k: empire.lore.Unit) -> bool {
+    match u.target {
+        .Unit(r) => {
+            let .Some(j) = unit_of(w, r) else { return false }
+            let t = w.units[j]
+            if ours(w, u.owner, t.x, t.z) || (t.x - u.x).hypot(t.z - u.z) - empire.lore.unit(t.kind).size - k.size <= k.reach { return true }
+            if t.cool <= 0.0 { return false }
+            match t.target {
+                .Unit(q) => { let .Some(m) = unit_of(w, q) else { return false }; let v = w.units[m]; v.owner == u.owner && (ours(w, u.owner, v.x, v.z) || (v.order == .Idle && ours(w, u.owner, v.hx, v.hz))) }
+                .House(q) => { let .Some(m) = house_of(w, q) else { return false }; w.houses[m].owner == u.owner }
+                .None => false
+            }
+        }
+        .House(r) => { let .Some(j) = house_of(w, r) else { return false }; ours(w, u.owner, w.houses[j].x, w.houses[j].z) || house_gap(w.houses[j], u.x, u.z) - k.size <= k.reach }
+        .None => false
+    }
+}
+/// The nearest foe in sight worth fighting without leaving home.
+priv fn intruder(w: World, u: Unit, k: empire.lore.Unit, r: f32) -> Mark {
+    let best = r
+    let found: Mark = .None
+    let me = u
+    for i in 0..w.units.len() {
+        let t = w.units[i]
+        if t.life != .Alive || !foes(u.owner, t.owner) { continue }
+        let d = (t.x - u.x).hypot(t.z - u.z)
+        if d >= best { continue }
+        if !k.flies && k.reach < 5.0 && d > 8.5 && empire.path.cliff(SIZE, w.ground.wall, u.x, u.z, t.x, t.z) { continue }
+        me.target = .Unit(ref_unit(w, i))
+        if worth(w, me, k) { best = d; found = me.target }
+    }
+    found
+}
+
 /// Whether a creature heals: out of the fight, on land its own side holds.
 pub fn resting(w: World, u: Unit) -> bool { u.owner < 4 && u.calm >= LULL && w.lands[w.ground.land[at(u.x, u.z)].to_u64()].owner == u.owner }
 
@@ -940,6 +978,8 @@ priv fn act(mut w: World, i: u64) {
         // Struck from beyond its own sight, it goes after the shooter.
         if u.target == .None && u.order != .Hold && u.flash > 0.0 { u.target = u.hurt_by }
         if u.order == .Idle && u.target != .None && (u.x - u.hx).hypot(u.z - u.hz) > (if u.owner >= 4 { 20.0 } else { LEASH }) { u.target = .None }
+        // Those at home stay home: they let go of anyone they would have to leave their land for.
+        if u.order == .Idle && u.owner < 4 && u.target != .None && ours(w, u.owner, u.hx, u.hz) && !worth(w, u, k) { u.target = intruder(w, u, k, eye) }
     }
     // Workers run from trouble only when idle; soldiers of a fallen side fight on.
     let step = Step {}

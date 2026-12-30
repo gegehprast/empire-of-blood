@@ -399,3 +399,69 @@ test "calling off a muster refunds only those not yet in training" {
     run(mut w, 25)
     assert w.musters[0].done && w.musters[0].come == 2
 }
+
+priv fn holder(w: empire.sim.World, x: f32, z: f32) -> u64 { w.lands[w.ground.land[empire.sim.at(x, z)].to_u64()].owner }
+/// Clears the world, gives Widow's Vale to the player, and finds a spot inside its border
+/// with open country `far` steps away: x and z inside, then outside.
+priv fn border(mut w: empire.sim.World, far: f32) -> [f32; 4] {
+    for i in 0..w.units.len() { w.units[i].life = .Free }
+    w.lands[13].owner = 0
+    let l = w.lands[13]
+    for k in 0..4000 {
+        let a = (k % 80).to_f32() * 0.0785
+        let r = 10.0 + (k / 80).to_f32() * 0.4
+        let (x, z) = (l.x + a.sin() * r, l.z + a.cos() * r)
+        let (ox, oz) = (x + a.sin() * far, z + a.cos() * far)
+        if ox < 6.0 || oz < 6.0 || ox > 186.0 || oz > 186.0 { continue }
+        if holder(w, x, z) == 0 && holder(w, x + a.sin() * far * 0.5, z + a.cos() * far * 0.5) != 0 && holder(w, ox, oz) != 0 && w.ground.wall[empire.sim.at(x, z)] == 0 && w.ground.wall[empire.sim.at(ox, oz)] == 0 && empire.path.clear(empire.sim.SIZE, w.ground.wall, x, z, ox, oz) { return [x, z, ox, oz] }
+    }
+    assert false
+    [0.0, 0.0, 0.0, 0.0]
+}
+
+test "idle fighters at home let a foe pass outside, but meet one who steps in" {
+    let w = empire.sim.World.new(7, 1)
+    let b = border(mut w, 6.0)
+    let man = empire.sim.spawn(mut w, 18, 3, b[2], b[3])
+    empire.sim.halt(mut w, man, .Hold)
+    let ghoul = empire.sim.spawn(mut w, empire.lore.GHOUL, 0, b[0], b[1])
+    run(mut w, 6)
+    assert (w.units[ghoul].x - b[0]).hypot(w.units[ghoul].z - b[1]) < 0.6 && w.units[ghoul].target == .None
+    // Told to attack, it still goes out.
+    empire.sim.march(mut w, [ghoul], b[2], b[3], .Hunt)
+    run(mut w, 4)
+    assert apart(w, man, ghoul) < 3.0
+    // Back at its post, it meets the one who comes in, and lets go when it leaves.
+    w.units[ghoul].x = b[0]; w.units[ghoul].z = b[1]; w.units[ghoul].hp = 110.0
+    empire.sim.halt(mut w, ghoul, .Idle)
+    let l = w.lands[13]
+    let d = (l.x - b[0]).hypot(l.z - b[1])
+    let (ix, iz) = empire.sim.open_near(w, b[0] + (l.x - b[0]) / d * 5.0, b[1] + (l.z - b[1]) / d * 5.0)
+    w.units[man].x = ix; w.units[man].z = iz
+    run(mut w, 2)
+    assert w.units[ghoul].target != .None
+    w.units[man].x = b[2]; w.units[man].z = b[3]
+    w.units[man].cool = 0.0
+    w.units[man].target = .None
+    run(mut w, 5)
+    assert (w.units[ghoul].x - b[0]).hypot(w.units[ghoul].z - b[1]) < 3.0
+}
+
+test "archers at home shoot across the border, and fighters go out after one who shoots at them" {
+    let w = empire.sim.World.new(7, 1)
+    let b = border(mut w, 6.0)
+    let man = empire.sim.spawn(mut w, 16, 3, b[2], b[3])
+    empire.sim.halt(mut w, man, .Hold)
+    let bow = empire.sim.spawn(mut w, empire.lore.REVENANT, 0, b[0], b[1])
+    run(mut w, 6)
+    assert w.units[man].hp < 180.0
+    assert (w.units[bow].x - b[0]).hypot(w.units[bow].z - b[1]) < 0.6
+    let v = empire.sim.World.new(7, 1)
+    let c = border(mut v, 6.0)
+    let foe = empire.sim.spawn(mut v, 17, 3, c[2], c[3])
+    empire.sim.halt(mut v, foe, .Hold)
+    v.units[foe].hp = 100000.0
+    let ghoul = empire.sim.spawn(mut v, empire.lore.GHOUL, 0, c[0], c[1])
+    run(mut v, 4)
+    assert apart(v, foe, ghoul) < 2.5
+}
