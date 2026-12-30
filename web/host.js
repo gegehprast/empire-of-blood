@@ -460,6 +460,7 @@ function shelf() {
     return e;
   }));
 }
+for (const e of document.querySelectorAll('.version')) e.textContent = `Version ${GAME_VERSION}`;
 const shelfButtons = () => { $('continue').hidden = $('loads').hidden = !index().length; };
 function openSaves() { tell(''); shelf(); $('saves').hidden = false; }
 /** Hand saves over as one file, to keep anywhere. */

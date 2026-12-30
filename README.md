@@ -41,6 +41,14 @@ from a file* brings them back without replacing any that are there. The land is
 made again from its seed, so a change to `src/land.blood` breaks old saves:
 raise `VERSION` in `src/save.blood` with it.
 
+## Version
+
+The version is on the title screen and in the pause menu. Its last number goes
+up by one with every commit; raise the first two by hand in `package.blood`.
+A hook does this, and each clone has to turn it on once:
+
+    git config core.hooksPath .githooks
+
 ## Where things are
 
 | Path | What it does |

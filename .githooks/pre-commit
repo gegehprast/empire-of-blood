@@ -1,0 +1,10 @@
+#!/bin/sh
+# Raise the game's version with every commit. The first two numbers come from
+# package.blood; the last is the number this commit will have in the history.
+set -eu
+[ "$(git rev-parse --is-shallow-repository)" = false ] || { echo 'version: shallow clone, left as it is' >&2; exit 0; }
+base=$(sed -n 's/^ *version: "\([0-9]*\.[0-9]*\)\..*/\1/p' package.blood)
+[ -n "$base" ] || { echo 'version: none found in package.blood' >&2; exit 1; }
+count=$(git rev-list --count HEAD 2>/dev/null || echo 0)
+printf '// Written by .githooks/pre-commit. Do not edit.\nconst GAME_VERSION = "%s.%s";\n' "$base" "$((count + 1))" > web/version.js
+git add web/version.js
