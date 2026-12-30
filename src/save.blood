@@ -72,6 +72,9 @@ pub struct Game {
     // The player's side of the table.
     pub groups: Vec<Vec<empire.sim.Mark>>
     pub goals: Vec<bool>
+    pub musters: Vec<empire.sim.Muster> = []
+    pub mustered: u64 = 0
+    pub plans: Option<Vec<empire.table.Plan>>
 }
 
 pub fn write(mut t: empire.table.Table) -> str {
@@ -83,7 +86,7 @@ pub fn write(mut t: empire.table.Table) -> str {
         version: VERSION, seed: w.seed, level: w.level, chance: chance, ticks: w.ticks, clock: w.clock, over: w.over
         units: w.units.clone(), houses: w.houses.clone(), lands: w.lands.clone(), sides: w.sides.clone(), shots: w.shots.clone(), storms: w.storms.clone()
         timber: [], falling: [], wall: [], seen: [], cleared: w.cleared.clone(), raids: [], burnt: w.burnt
-        groups: t.groups.clone(), goals: []
+        groups: t.groups.clone(), goals: [], musters: w.musters.clone(), mustered: w.mustered, plans: .Some(t.plans.clone())
     }
     for i in 0..w.ground.trees.len() {
         let q = w.ground.trees[i]
@@ -117,7 +120,7 @@ pub fn read(text: str, rigs: Vec<empire.figures.Rig>) -> Option<empire.table.Tab
         rooted: Vec.filled<u32>(n, 0), site: Vec.filled<u16>(n, 0), tight: Vec.filled<u8>(n, 0)
         fields: [], budget: 0, walls_at: g.ticks, heads: [], nexts: []
         seen: [], sight: Vec.filled<u8>(96 * 96, 0)
-        raids: [g.raids[0], g.raids[1], g.raids[2]], burnt: g.burnt, cleared: g.cleared.clone()
+        raids: [g.raids[0], g.raids[1], g.raids[2]], burnt: g.burnt, cleared: g.cleared.clone(), musters: g.musters.clone(), mustered: g.mustered
         ground: move ground
     }
     w.ground.wall.clear()
@@ -140,8 +143,9 @@ pub fn read(text: str, rigs: Vec<empire.figures.Rig>) -> Option<empire.table.Tab
     for i in 0..n { empire.sim.hem(mut w, i) }
     empire.sim.look(mut w)
     let t = empire.table.Table.of(move w, rigs)
-    for i in 0..std.num.min(g.groups.len(), 10) { t.groups[i] = g.groups[i].clone() }
+    for i in 0..std.num.min(g.groups.len(), empire.table.GROUPS + 1) { t.groups[i] = g.groups[i].clone() }
     for i in 0..std.num.min(g.goals.len(), 6) { t.goals[i] = g.goals[i] }
+    if g.plans is .Some(p) { t.plans = p.clone() }
     .Some(move t)
 }
 
@@ -170,6 +174,9 @@ priv fn whole(g: Game, trees: u64) -> bool {
     for s in g.storms { if !on(s.x) || !on(s.z) || s.owner >= empire.lore.SIDES { return false } }
     for f in g.falling { if f.tree >= trees { return false } }
     for c in g.cleared { if c.to_u64() >= size * size { return false } }
+    if g.musters.len() > 1000 { return false }
+    for m in g.musters { if m.group > empire.table.GROUPS { return false }; for c in m.left.v { if c > empire.table.MOST { return false } } }
+    if g.plans is .Some(p) { if p.len() > empire.table.PLANS { return false }; for q in p { if q.name.len() > 80 { return false }; for c in q.n.v { if c > empire.table.MOST { return false } } } }
     let cells: u64 = 0
     for i in 0..g.wall.len() / 2 { if g.wall[i * 2] > 3 { return false }; cells += g.wall[i * 2 + 1].to_u64() }
     let spots: u64 = 0

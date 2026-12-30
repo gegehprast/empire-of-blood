@@ -26,7 +26,8 @@ the dwarves' friends and neutral toward the elves. `bond` in `src/lore.blood`
 sets this.
 
 Wounded followers heal on land you hold. Deer and wild boar can be hunted for
-blood. `L` lists every follower and what they are doing.
+blood. `Tab` lists every follower and what they are doing. Formations drawn up in the
+Citadel (`F`) are trained and gathered as a group with one click.
 
 ## Saves
 

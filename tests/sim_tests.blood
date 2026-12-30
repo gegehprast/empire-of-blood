@@ -359,3 +359,43 @@ test "gentler rivals keep smaller armies and wait before raising champions" {
     for level in 0..2 { assert empire.mind.army_cap(level, 10) < empire.mind.army_cap(level + 1, 10) && empire.mind.heavy_from(level) > empire.mind.heavy_from(level + 1) }
     assert empire.mind.army_cap(1, 10) <= 18
 }
+
+test "a formation is paid at once, waits for halls and room, and trains across them" {
+    let w = empire.sim.World.new(7, 1)
+    let n = empire.save.Six { v: [1, 3, 2, 0, 0, 0] }
+    assert !empire.sim.need(w, n).hall
+    let _ = hall(mut w, 0)
+    let _ = hall(mut w, 0)
+    w.sides[0].wood = 70.0
+    w.sides[0].gold = 360.0
+    run(mut w, 1)
+    // Six beds asked for, four free.
+    let q = empire.sim.need(w, n)
+    assert q.gold == 360 && q.wood == 70 && q.pop == 6 && q.hall && !q.room && !q.ok
+    assert !empire.sim.muster(mut w, "Raiders", n, 1)
+    empire.sim.found(mut w, empire.lore.CRYPT, 0, w.lands[12].x - 13.0, w.lands[12].z)
+    run(mut w, 1)
+    assert empire.sim.muster(mut w, "Raiders", n, 1)
+    assert w.sides[0].gold < 5.0 && w.sides[0].wood < 5.0
+    let busy: u64 = 0
+    for h in w.houses { if h.owner == 0 && h.life == .Alive && h.queued > 0 { busy += 1 } }
+    assert busy == 3
+    let (g, r) = (mine(w, empire.lore.GHOUL).len(), mine(w, empire.lore.REVENANT).len())
+    run(mut w, 45)
+    assert mine(w, empire.lore.GHOUL).len() == g + 3 && mine(w, empire.lore.REVENANT).len() == r + 2
+    assert w.musters[0].done && w.musters[0].come == 6
+}
+
+test "calling off a muster refunds only those not yet in training" {
+    let w = empire.sim.World.new(7, 1)
+    let _ = hall(mut w, 0)
+    empire.sim.found(mut w, empire.lore.CRYPT, 0, w.lands[12].x - 13.0, w.lands[12].z)
+    w.sides[0].gold = 300.0
+    run(mut w, 1)
+    assert empire.sim.muster(mut w, "Ghouls", empire.save.Six { v: [0, 5, 0, 0, 0, 0] }, 0)
+    let gold = w.sides[0].gold
+    empire.sim.dismiss(mut w, 0)
+    assert w.sides[0].gold == gold + 180.0 && w.musters[0].size == 2
+    run(mut w, 25)
+    assert w.musters[0].done && w.musters[0].come == 2
+}

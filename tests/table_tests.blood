@@ -11,7 +11,7 @@ priv fn above(x: f32, z: f32) -> empire.table.Ray { empire.table.Ray { ox: x, oy
 test "the player can work, build, train and read it all on the panel" {
     let t = begin()
     // Thralls to the mine.
-    empire.table.group(mut t, 11, false)
+    empire.table.group(mut t, 101, false)
     assert t.picked.len() == 1
     let mine: u64 = 999
     let near: f32 = 9999.0
@@ -88,4 +88,57 @@ test "Repair calls the closest thrall, then the next, and the roster says what e
     let (x, _) = empire.table.call_row(mut t, 0)
     assert x > 0.0 && t.picked.len() == 1
     assert empire.table.call_row(mut t, 99).0 < 0.0
+}
+
+test "groups show who is left in them, and offer the next free number" {
+    let t = begin()
+    empire.table.group(mut t, 100, false)
+    let n = t.picked.len()
+    assert n > 1
+    assert empire.table.panel(mut t).free == 1
+    empire.table.group(mut t, 1, true)
+    let p = empire.table.panel(mut t)
+    assert p.bands.len() == 1 && p.bands[0].count == n && p.bands[0].on && p.free == 0
+    // One of them falls.
+    let i = empire.table.hands(t)[0]
+    empire.sim.wound(mut t.w, i, 99999.0, 1, .None)
+    empire.table.group(mut t, 101, false)
+    let q = empire.table.panel(mut t)
+    assert q.bands[0].count == n - 1 && !q.bands[0].on && q.free == 2
+    // Nobody keeps an enemy in a group.
+    for j in 0..t.w.units.len() { if t.w.units[j].owner == 3 { t.picked = [empire.sim.Mark.Unit(empire.sim.ref_unit(t.w, j))] } }
+    empire.table.group(mut t, 2, true)
+    empire.table.press(mut t, 701)
+    assert empire.table.panel(mut t).bands.is_empty()
+}
+
+test "a mustered formation becomes a numbered group" {
+    let t = begin()
+    empire.sim.tick(mut t.w)
+    t.w.sides[0].gold = 1000.0
+    empire.table.group(mut t, 100, false)
+    empire.table.group(mut t, 1, true)
+    // Three thralls, which the Citadel trains by itself.
+    empire.table.plan(mut t, 0, 0, 0, 0)
+    empire.table.plan(mut t, 2, 3, 0, 3)
+    empire.table.plan(mut t, 3, 3, 0, 0)
+    assert t.w.musters.len() == 1 && t.w.musters[0].group == 2
+    for _ in 0..35 * 20 { empire.sim.tick(mut t.w); let events = std.mem.take(mut t.w.events); for e in events { empire.table.hear(mut t, e) } }
+    assert t.w.musters.is_empty() && t.groups[2].len() == 3
+    for u in t.w.units { assert u.band == 0 }
+}
+
+test "groups go on past nine" {
+    let t = begin()
+    empire.table.group(mut t, 100, false)
+    for n in 1..empire.table.GROUPS + 1 { empire.table.group(mut t, n, true) }
+    let p = empire.table.panel(mut t)
+    assert p.bands.len() == 30 && p.bands[11].n == 12
+    empire.table.group(mut t, 101, false)
+    assert empire.table.panel(mut t).free == 0
+    empire.table.group(mut t, 12, false)
+    assert t.picked.len() > 1
+    empire.table.press(mut t, 710)
+    empire.table.group(mut t, 101, false)
+    assert empire.table.panel(mut t).free == 10
 }

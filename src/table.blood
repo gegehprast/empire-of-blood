@@ -25,7 +25,17 @@ pub struct Table {
     pub goals: [bool; 6]
     /// Who stands behind each row of the last roster read out.
     pub rows: Vec<Vec<empire.sim.Mark>>
+    pub plans: Vec<Plan>
 }
+
+/// A formation the player has drawn up: how many of kinds 0 to 5.
+@derive(std.Json)
+pub struct Plan { pub name: str, pub n: empire.save.Six }
+/// The most numbered groups. Keys reach the first nine; the rest are clicked.
+pub const GROUPS: u64 = 30
+/// The most formations, and the most of one kind in each.
+pub const PLANS: u64 = 6
+pub const MOST: u64 = 20
 
 pub fn Table.new(seed: u64, level: u64, rigs: Vec<empire.figures.Rig>) -> Table {
     Table.of(empire.sim.World.new(seed, level), rigs)
@@ -33,9 +43,13 @@ pub fn Table.new(seed: u64, level: u64, rigs: Vec<empire.figures.Rig>) -> Table 
 /// Sit down at a world already under way.
 pub fn Table.of(move w: empire.sim.World, rigs: Vec<empire.figures.Rig>) -> Table {
     let groups: Vec<Vec<empire.sim.Mark>> = []
-    for _ in 0..10 { groups.push([]) }
+    for _ in 0..GROUPS + 1 { groups.push([]) }
     let scene = empire.scene.Scene.new(w, rigs)
-    Table { w: move w, picked: [], groups: move groups, mode: .None, turn: 0, hx: 0.0, hz: 0.0, hover: .None, notes: [], paused: false, scene: move scene, goals: [false, false, false, false, false, false], rows: [] }
+    Table { w: move w, picked: [], groups: move groups, mode: .None, turn: 0, hx: 0.0, hz: 0.0, hover: .None, notes: [], paused: false, scene: move scene, goals: [false, false, false, false, false, false], rows: [], plans: [
+        Plan { name: "Raiders", n: empire.save.Six { v: [0, 4, 2, 0, 0, 0] } }
+        Plan { name: "War Host", n: empire.save.Six { v: [0, 6, 4, 2, 0, 0] } }
+        Plan { name: "Coven", n: empire.save.Six { v: [0, 4, 0, 0, 2, 2] } }
+    ] }
 }
 
 pub fn alive(w: empire.sim.World, m: empire.sim.Mark) -> bool {
@@ -209,10 +223,116 @@ pub fn sweep(mut t: Table, view: [f32], bx0: f32, by0: f32, bx1: f32, by1: f32, 
     if !t.picked.is_empty() { t.scene.cue(empire.sound.PICK, 0.0 - 1.0, 0.0, 0.7) }
 }
 
-/// Groups 1 to 9: keep the choice, or call it back. 0 calls the Lord, 10 all fighters, 11 an idle thrall.
+priv fn own(w: empire.sim.World, m: empire.sim.Mark) -> bool {
+    match m {
+        .Unit(r) => { let .Some(i) = empire.sim.unit_of(w, r) else { return false }; w.units[i].owner == 0 }
+        .House(r) => { let .Some(i) = empire.sim.house_of(w, r) else { return false }; w.houses[i].owner == 0 }
+        .None => false
+    }
+}
+/// Whether a muster under way is going to form this group.
+priv fn promised(w: empire.sim.World, n: u64) -> bool { for m in w.musters { if m.group == n && !m.done { return true } }; false }
+
+// ---------- formations ----------
+
+@derive(std.Json)
+pub struct Draft { name: str, n: empire.save.Six, need: empire.sim.Need }
+@derive(std.Json)
+pub struct Coming { name: str, come: u64, size: u64, group: u64, left: u64, waits: str }
+@derive(std.Json)
+pub struct Plans { plans: Vec<Draft>, coming: Vec<Coming>, more: bool, most: u64 }
+pub fn plans(t: Table) -> Plans {
+    let out = Plans { plans: [], coming: [], more: t.plans.len() < PLANS, most: MOST }
+    for p in t.plans { out.plans.push(Draft { name: p.name.clone(), n: p.n, need: empire.sim.need(t.w, p.n) }) }
+    for m in t.w.musters {
+        let left: u64 = 0
+        for c in m.left.v { left += c }
+        let q = empire.sim.need(t.w, m.left)
+        let full = false
+        for h in t.w.houses { if h.life == .Alive && h.owner == 0 && h.queued > 0 && h.bands.v[0] == m.id && h.done >= empire.lore.unit(h.queue.v[0]).train { full = true } }
+        out.coming.push(Coming { name: m.name.clone(), come: m.come, size: m.size, group: m.group, left: left, waits: if !q.hall { "Needs a Hall of Blood" } else if !q.sanctum { "Needs a Sanctum" } else if full { "Waiting for room" } else { "" } })
+    }
+    out
+}
+/// Change the formations: 0 add one, 1 remove, 2 set how many of a kind, 3 muster, 4 call off a muster.
+pub fn plan(mut t: Table, what: u64, i: u64, kind: u64, n: u64) {
+    if what == 0 {
+        if t.plans.len() < PLANS { t.plans.push(Plan { name: "Formation ${t.plans.len() + 1}", n: empire.save.Six { v: [0, 0, 0, 0, 0, 0] } }) }
+        return
+    }
+    if what == 4 { empire.sim.dismiss(mut t.w, i); return }
+    if i >= t.plans.len() { return }
+    match what {
+        1 => { let rest: Vec<Plan> = []; for j in 0..t.plans.len() { if j != i { rest.push(t.plans[j].clone()) } }; t.plans = move rest }
+        2 => { if kind < 6 { t.plans[i].n.v[kind] = std.num.min(n, MOST) } }
+        _ => {
+            let p = t.plans[i].clone()
+            let group: u64 = 0
+            for g in 1..GROUPS + 1 {
+                let live = false
+                for m in t.groups[g] { if own(t.w, m) { live = true } }
+                if group == 0 && !live && !promised(t.w, g) { group = g }
+            }
+            if empire.sim.muster(mut t.w, p.name, p.n, group) {
+                if group > 0 { t.groups[group].clear() }
+                t.scene.cue(empire.sound.OBEY, 0.0 - 1.0, 0.0, 0.8)
+                t.notes.push(Note { text: if group > 0 { "${p.name}: mustering as group $group." } else { "${p.name}: mustering." }, tone: 0, x: 0.0 - 1.0, z: 0.0 })
+            } else { refuse(mut t, "${p.name}: not everything is ready.") }
+        }
+    }
+}
+/// Newcomers trained for a muster step into its group.
+priv fn enrol(mut t: Table) {
+    for i in 0..t.w.units.len() {
+        let u = t.w.units[i]
+        if u.band == 0 || u.life != .Alive || u.owner != 0 { continue }
+        for j in 0..t.w.musters.len() { let g = t.w.musters[j].group; if t.w.musters[j].id == u.band && g > 0 { t.groups[g].push(.Unit(empire.sim.ref_unit(t.w, i))) } }
+        t.w.units[i].band = 0
+    }
+}
+
+/// The kept groups that still have anyone in them, and the first free number (0 for none)
+/// when the present choice could be kept there.
+priv fn bands(mut t: Table) -> (Vec<Band>, u64) {
+    let out: Vec<Band> = []
+    let free: u64 = 0
+    let chosen: u64 = 0
+    for m in t.picked { if own(t.w, m) { chosen += 1 } }
+    let known = false
+    for n in 1..GROUPS + 1 {
+        let live: Vec<empire.sim.Mark> = []
+        for m in t.groups[n] { if own(t.w, m) { live.push(m) } }
+        t.groups[n] = move live
+        if t.groups[n].is_empty() { if free == 0 && !promised(t.w, n) { free = n }; continue }
+        let b = Band { n: n, icon: 0, count: t.groups[n].len(), hp: 0.0, on: chosen == t.groups[n].len(), hot: false }
+        // The portrait is of whichever kind it has most of.
+        let kinds: Vec<u64> = Vec.filled<u64>(64, 0)
+        for m in t.groups[n] {
+            if !t.picked.contains(m) { b.on = false }
+            let icon: u64 = 0
+            match m {
+                .Unit(r) => { let .Some(i) = empire.sim.unit_of(t.w, r) else { continue }; let u = t.w.units[i]; icon = empire.lore.body(u.kind); b.hp += u.hp / empire.lore.unit(u.kind).hp; if u.calm < 3.0 { b.hot = true } }
+                .House(r) => { let .Some(i) = empire.sim.house_of(t.w, r) else { continue }; let h = t.w.houses[i]; icon = 22 + h.kind; b.hp += h.hp / empire.lore.house(h.kind).hp; if h.calm < 3.0 { b.hot = true } }
+                .None => continue
+            }
+            kinds[icon] += 1
+        }
+        for k in 0..kinds.len() { if kinds[k] > kinds[b.icon] { b.icon = k } }
+        b.hp = b.hp / b.count.to_f32()
+        if b.on { known = true }
+        out.push(b)
+    }
+    (move out, if chosen == 0 || known { 0 } else { free })
+}
+
+/// Groups from 1 up: keep the choice, or call it back. 0 calls the Lord, 100 all fighters, 101 an idle thrall.
 pub fn group(mut t: Table, n: u64, keep: bool) {
-    if n >= 1 && n <= 9 {
-        if keep { t.groups[n] = t.picked.clone(); return }
+    if n >= 1 && n <= GROUPS {
+        if keep {
+            t.groups[n].clear()
+            for m in t.picked { if own(t.w, m) { t.groups[n].push(m) } }
+            return
+        }
         let old = t.groups[n].clone()
         t.picked.clear()
         for m in old { if alive(t.w, m) { t.picked.push(m) } }
@@ -225,10 +345,10 @@ pub fn group(mut t: Table, n: u64, keep: bool) {
         let u = t.w.units[i]
         if u.life != .Alive || u.owner != 0 { continue }
         let works = empire.lore.unit(u.kind).works
-        if n == 10 && !works { t.picked.push(.Unit(empire.sim.ref_unit(t.w, i))) }
-        if n == 11 && works && u.order == .Idle { idle.push(i) }
+        if n == 100 && !works { t.picked.push(.Unit(empire.sim.ref_unit(t.w, i))) }
+        if n == 101 && works && u.order == .Idle { idle.push(i) }
     }
-    if n == 11 && !idle.is_empty() { t.picked.push(.Unit(empire.sim.ref_unit(t.w, idle[t.w.ticks % idle.len()]))) }
+    if n == 101 && !idle.is_empty() { t.picked.push(.Unit(empire.sim.ref_unit(t.w, idle[t.w.ticks % idle.len()]))) }
 }
 
 // ---------- commanding ----------
@@ -416,6 +536,7 @@ pub fn press(mut t: Table, code: u64) {
                 _ => {}
             }
         }
+        7 => { if arg >= 1 && arg <= GROUPS { t.groups[arg].clear() } }
         _ => t.mode = .None
     }
 }
@@ -426,6 +547,9 @@ pub fn press(mut t: Table, code: u64) {
 pub struct Button { code: u64, name: str, key: str, icon: u64, gold: u64, wood: u64, blood: u64, ok: bool, text: str, wait: f32, full: f32, level: u64 }
 @derive(std.Json)
 pub struct Count { kind: u64, n: u64, hp: f32 }
+/// One kept group: its number, portrait, size and health, whether it is what is chosen now, and whether it is in a fight.
+@derive(Copy, std.Json)
+pub struct Band { pub n: u64, pub icon: u64, pub count: u64, pub hp: f32, pub on: bool, pub hot: bool }
 @derive(std.Json)
 pub struct Say { text: str, tone: u64, x: f32, z: f32 }
 @derive(std.Json)
@@ -441,6 +565,7 @@ pub struct Panel {
     party: Vec<Count>, buttons: Vec<Button>
     idle: u64, lord: f32, lord_wait: f32, war: f32, mode: u64, land: str
     notes: Vec<Say>, goals: Vec<Goal>, rivals: Vec<Rival>
+    pub bands: Vec<Band>, pub free: u64
 }
 
 priv fn button(code: u64, name: str, key: str, icon: u64, text: str) -> Button { Button { code: code, name: name.clone(), key: key.clone(), icon: icon, gold: 0, wood: 0, blood: 0, ok: true, text: text.clone(), wait: 0.0, full: 1.0, level: 0 } }
@@ -464,8 +589,11 @@ pub fn panel(mut t: Table) -> Panel {
         title: "", about: "", icon: 99, hp: 0.0, most: 0.0, owner: 7, facts: "", building: 1.0, queue: [], progress: 0.0
         party: [], buttons: [], idle: idle, lord: lord, lord_wait: s.lord_wait, war: t.scene.war, mode: match t.mode { .None => 0, .Place { kind: _ } => 1, .Aim { art: _ } => 2, .Assault => 3, .Move { house: _ } => 4 }
         land: if known { "${empire.lore.land_name(here)}, ${empire.lore.side_name(land_holder(t.w, here))}" } else { "Unknown land" }
-        notes: [], goals: goals(mut t, lands), rivals: []
+        notes: [], goals: goals(mut t, lands), rivals: [], bands: [], free: 0
     }
+    let (kept_groups, free) = bands(mut t)
+    p.bands = move kept_groups
+    p.free = free
     for q in t.notes { p.notes.push(Say { text: q.text.clone(), tone: q.tone, x: q.x, z: q.z }) }
     t.notes.clear()
     for r in 1..4 {
@@ -581,6 +709,7 @@ priv fn buttons(t: Table, mut p: Panel) {
         if hands_on > 0 { b.text.push(" At work now: $hands_on.") }
         b.ok = broken(h)
         p.buttons.push(move b)
+        if h.kind == empire.lore.CITADEL && h.built >= 1.0 { p.buttons.push(button(508, "Formations", "F", 88, "Draw up formations, and muster a whole one at a stroke once you can pay for it.")) }
         if h.kind != empire.lore.CITADEL {
             let b = button(505, "Move or turn", "F", 85, "Set this building up elsewhere on your lands, or turn it where it stands. It stops working until thralls finish it again.")
             b.gold = empire.lore.move_gold(h.kind)
@@ -755,6 +884,17 @@ priv fn goals(mut t: Table, lands: u64) -> Vec<Goal> {
 
 /// Turn the world's events into words.
 pub fn hear(mut t: Table, e: empire.sim.Event) {
+    if (e.what == .Trained && e.b == 0) || e.what == .Mustered { enrol(mut t) }
+    if e.what == .Mustered {
+        let rest: Vec<empire.sim.Muster> = []
+        for j in 0..t.w.musters.len() {
+            let m = t.w.musters[j].clone()
+            if m.id != e.a { rest.push(m); continue }
+            if m.come > 0 { t.notes.push(Note { text: if m.group > 0 { "${m.name}: gathered as group ${m.group}." } else { "${m.name}: gathered." }, tone: 3, x: 0.0 - 1.0, z: 0.0 }) }
+        }
+        t.w.musters = move rest
+        return
+    }
     let say: Option<str> = match e.what {
         .Alarm => .Some(if t.w.lands[e.a].owner == 0 { "${empire.lore.land_name(e.a)} is under attack!" } else { "Your followers are beset in ${empire.lore.land_name(e.a)}!" })
         .Claimed => { if e.b == 0 { .Some("${empire.lore.land_name(e.a)} is yours.") } else { .None } }

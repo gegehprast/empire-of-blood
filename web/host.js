@@ -95,7 +95,7 @@ function start(level) {
 }
 function play() {
   cam.want = 60; cam.d = 74; cam.yaw = cam.turn = 0; playing = true; paused = false; savedAt = clock; for (const id of ['pause', 'end', 'saves']) $(id).hidden = true;
-  document.body.classList.add('playing'); $('notes').replaceChildren(); $('goals').dataset.seen = ''; deckKey = cardKey = ''; faceKey = -1; readPanel(); $('view').focus();
+  document.body.classList.add('playing'); $('notes').replaceChildren(); $('goals').dataset.seen = ''; deckKey = cardKey = bandKey = ''; faceKey = -1; readPanel(); $('view').focus();
 }
 function toTitle() { if (playing && !over) autosave(); playing = false; closeUp(); paused = false; for (const id of ['pause', 'end']) $(id).hidden = true; document.body.classList.remove('playing'); backdrop(); sound?.music(0); $('view').style.cursor = ''; }
 
@@ -201,7 +201,7 @@ const show = (el, v) => { if (el.textContent !== v) el.textContent = v; };
 const GLYPH = { // powers, arts and commands, drawn on a 24 by 24 field
   70: 'M4 20 18 5l2-1-1 2L5 21ZM7 14l4 4M4 20l-1 1M15 12c3 2 3 5 1 7-2-1-3-4-1-7Z', 71: 'M12 3c3 2 5 2 8 2 0 8-2 13-8 16C6 18 4 13 4 5c3 0 5 0 8-2ZM12 7v10M8 11h8', 72: 'M12 3c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11ZM9 14a3 3 0 0 0 3 3',
   73: 'M5 9a4 4 0 0 1 5-4 5 5 0 0 1 9 3 3 3 0 0 1-1 5H7a3 3 0 0 1-2-4ZM8 16l-1 4M12 16l-1 5M16 16l-1 4', 74: 'M7 11a5 5 0 1 1 10 0v3h-2v3H9v-3H7ZM10 10v1M14 10v1M12 13v1M4 21h16M6 18l-2 3M18 18l2 3', 75: 'M12 9l-1-3-1 2-3-2c-2 0-4 3-5 7 3-1 4 0 5 2 1-1 2-1 3 0l2 4 2-4c1-1 2-1 3 0 1-2 2-3 5-2-1-4-3-7-5-7l-3 2-1-2Z',
-  80: 'M6 6l12 12M18 6 6 18', 81: 'M4 20h16M6 20V10l3 2V7l3 3 3-5v6l3-2v11M10 20v-4h4v4', 87: 'M20 6a5 5 0 0 1-7 6L6 20l-3-3 8-7a5 5 0 0 1 6-7l-3 3 1 3 3 1Z', 82: 'M4 4l11 11M20 4 9 15M6 13l5 5M18 13l-5 5M4 20l4-4M20 20l-4-4', 85: 'M4 20v-7l5-4 5 4v7ZM8 20v-3h2v3M13 5h7M17 2l3 3-3 3', 86: 'M19 12a7 7 0 1 1-2-5M17 3v4h-4', 83: 'M8 12V6a1.500 1.500 0 0 1 3 0v4M11 10V4.500a1.500 1.500 0 0 1 3 0V11M14 11V6a1.500 1.500 0 0 1 3 0v8c0 4-2 7-6 7-3 0-4-2-7-7 1-2 3-1 4 1', 84: 'M12 3c3 2 5 2 8 2 0 8-2 13-8 16C6 18 4 13 4 5c3 0 5 0 8-2Z',
+  80: 'M6 6l12 12M18 6 6 18', 81: 'M4 20h16M6 20V10l3 2V7l3 3 3-5v6l3-2v11M10 20v-4h4v4', 88: 'M5 4v17M5 5h13l-3 3.500 3 3.500H5M10 17h.01M14 17h.01M18 17h.01M10 21h.01M14 21h.01M18 21h.01', 87: 'M20 6a5 5 0 0 1-7 6L6 20l-3-3 8-7a5 5 0 0 1 6-7l-3 3 1 3 3 1Z', 82: 'M4 4l11 11M20 4 9 15M6 13l5 5M18 13l-5 5M4 20l4-4M20 20l-4-4', 85: 'M4 20v-7l5-4 5 4v7ZM8 20v-3h2v3M13 5h7M17 2l3 3-3 3', 86: 'M19 12a7 7 0 1 1-2-5M17 3v4h-4', 83: 'M8 12V6a1.500 1.500 0 0 1 3 0v4M11 10V4.500a1.500 1.500 0 0 1 3 0V11M14 11V6a1.500 1.500 0 0 1 3 0v8c0 4-2 7-6 7-3 0-4-2-7-7 1-2 3-1 4 1', 84: 'M12 3c3 2 5 2 8 2 0 8-2 13-8 16C6 18 4 13 4 5c3 0 5 0 8-2Z',
 };
 function picture(icon) { if (faces[icon]) { const c = document.createElement('canvas'); c.width = c.height = 128; c.getContext('2d').drawImage(faces[icon], 0, 0, 128, 128); return c; } const t = document.createElement('template'); t.innerHTML = `<svg viewBox="0 0 24 24"><path d="${GLYPH[icon]}"/></svg>`; return t.content.firstChild; }
 
@@ -216,8 +216,9 @@ function readPanel() {
   q.rivals.forEach((r, i) => { show(riv.children[i].children[2], '' + r.lands); riv.children[i].classList.toggle('fallen', r.fallen); });
   const lord = $('lord'); lord.querySelector('u').style.width = q.lord * 100 + '%'; show(lord.querySelector('span'), q.lord > 0 ? 'The Lord' : `Rises in ${Math.ceil(q.lord_wait)} s`); lord.querySelector('canvas').style.filter = q.lord > 0 ? '' : 'grayscale(1) brightness(.5)';
   $('idle').hidden = !q.idle; show($('idle').querySelector('b'), '' + q.idle); show($('idle').querySelector('span'), q.idle === 1 ? 'idle thrall' : 'idle thralls');
-  goals(q); card(q); buttons(q); show($('land'), q.land);
+  goals(q); bands(q); card(q); buttons(q); show($('land'), q.land);
   show($('hint'), ['', 'Click to build. R turns it, Shift keeps placing, right-click cancels.', 'Click a place. Right-click cancels.', 'Click where to attack. Right-click cancels.', 'Click the new place. R turns it. Right-click cancels.'][q.mode]);
+  if (!$('plans').hidden) { if (q.icon === UNITS && q.owner === 0) readPlans(); else togglePlans(false); }
   if (q.over && !over) finish(q);
 }
 let rosterKey = '';
@@ -234,7 +235,39 @@ function readRoster() {
   }
   q.rows.forEach((r, i) => { const e = box.children[i]; show(e.querySelector('b'), '' + r.n); show(e.querySelector('span'), r.name); show(e.querySelector('em'), r.doing); show(e.querySelector('small'), r.land || 'Several lands'); e.querySelector('u').style.width = r.hp * 100 + '%'; });
 }
-function toggleRoster(on = $('roster').hidden) { $('roster').hidden = !on; $('followers').classList.toggle('on', on); rosterKey = ''; if (on) readRoster(); }
+function toggleRoster(on = $('roster').hidden) { if (on) $('plans').hidden = true; $('roster').hidden = !on; $('followers').classList.toggle('on', on); rosterKey = ''; if (on) readRoster(); }
+// ---------- formations, in the Citadel ----------
+const act = code => { if (code === 508) togglePlans(); else x.eb_press(game, code); };
+const KINDS = ['Thrall', 'Ghoul', 'Revenant', 'Blood Knight', 'Sorceress', 'Gargoyle']; let planKey = '';
+function togglePlans(on = $('plans').hidden) { $('plans').hidden = !on; planKey = ''; if (on) { toggleRoster(false); readPlans(); } }
+function change(what, i, kind = 0, n = 0) { x.eb_plan(game, what, i, kind, n); reads = 0; readPlans(); }
+function readPlans() {
+  const cap = 32768, p = lend('plans', cap), n = x.eb_plans(game, p, cap); if (!n || n > cap) return;
+  const q = JSON.parse(new TextDecoder().decode(bytes(p, n).slice())), key = q.plans.length + '/' + q.coming.length, list = $('planlist'), going = $('coming');
+  if (key !== planKey) {
+    planKey = key;
+    list.replaceChildren(...q.plans.map((_, i) => {
+      const e = document.createElement('li'), name = document.createElement('input'), kinds = document.createElement('div'), foot = document.createElement('div'), cost = document.createElement('p'), call = document.createElement('button'), drop = document.createElement('button');
+      name.type = 'text'; name.maxLength = 20; name.setAttribute('aria-label', 'Name of the formation');
+      name.oninput = () => { const b = new TextEncoder().encode(name.value.trim() || 'Formation'), p = lend('name', 128); bytes(p, b.length).set(b); x.eb_plan_name(game, i, p, b.length); }; name.onkeydown = v => { if (v.key === 'Enter') { name.blur(); view.focus(); } };
+      kinds.className = 'kinds'; kinds.append(...KINDS.map((k, j) => {
+        const d = document.createElement('div'), less = document.createElement('button'), more = document.createElement('button'), c = document.createElement('b'); d.title = k; d.append(picture(j), less, c, more); less.textContent = '\u2212'; more.textContent = '+'; less.setAttribute('aria-label', 'One fewer: ' + k); more.setAttribute('aria-label', 'One more: ' + k);
+        const by = s => v => change(2, i, j, Math.max(0, +c.textContent + s * (v.shiftKey ? 5 : 1))); less.onclick = by(-1); more.onclick = by(1); return d;
+      }));
+      foot.className = 'foot'; cost.className = 'cost'; call.className = 'grand'; call.textContent = 'Muster'; call.onclick = () => change(3, i); drop.className = 'plain'; drop.textContent = 'Remove'; drop.onclick = () => change(1, i); foot.append(cost, drop, call); e.append(name, kinds, foot); return e;
+    }));
+    going.replaceChildren(...q.coming.map((_, i) => { const e = document.createElement('li'), b = document.createElement('button'); e.append(document.createElement('span'), document.createElement('small'), b); b.className = 'plain'; b.textContent = 'Call off the rest'; b.title = 'Refunds everyone who is not in training yet'; b.onclick = () => change(4, i); return e; }));
+  }
+  q.plans.forEach((d, i) => {
+    const e = list.children[i], name = e.firstChild, w = d.need; if (document.activeElement !== name && name.value !== d.name) name.value = d.name;
+    d.n.forEach((c, j) => { const k = e.children[1].children[j]; show(k.querySelector('b'), '' + c); k.classList.toggle('none', !c); });
+    const empty = d.n.every(c => !c), price = [['gold', w.gold, panel.gold], ['wood', w.wood, panel.wood], ['blood', w.blood, panel.blood]].filter(c => c[1]);
+    const html = empty ? 'Add someone with +.' : price.map(([k, n, have]) => `<span class="${have < n ? 'short' : ''}"><i class="coin ${k}"></i>${n}</span>`).join('') + `<span class="${w.room ? '' : 'short'}"><i class="coin pop"></i>${w.pop}</span>` + (w.hall ? '' : '<span class="short">Needs a Hall of Blood</span>') + (w.sanctum ? '' : '<span class="short">Needs a Sanctum</span>');
+    const cost = e.querySelector('.cost'); if (cost.dataset.html !== html) { cost.dataset.html = html; cost.innerHTML = html; } const call = e.querySelector('.grand'); call.disabled = !w.ok; call.title = w.ok || empty ? '' : 'What is missing is shown in red';
+  });
+  q.coming.forEach((m, i) => { const e = going.children[i]; show(e.children[0], `${m.name}${m.group ? `, group ${m.group}` : ''}: ${m.come} of ${m.size}`); show(e.children[1], m.waits || 'In training'); e.children[2].hidden = !m.left; });
+  $('mustering').hidden = !q.coming.length; $('planmore').hidden = !q.more;
+}
 function dial(q) {
   const g = $('dial').getContext('2d'), a = q.clock < .55 ? q.clock / .55 : (q.clock - .55) / .45, night = q.night > .5; g.clearRect(0, 0, 96, 48);
   g.strokeStyle = '#6b5238'; g.lineWidth = 1.5; g.beginPath(); g.arc(48, 46, 38, Math.PI, 0); g.stroke(); const t = Math.PI * (1 + a), px = 48 + Math.cos(t) * 38, py = 46 + Math.sin(t) * 38;
@@ -244,6 +277,24 @@ function goals(q) { // the first two still open, and whatever was just done
   const open = q.goals.filter(g => !g.done).slice(0, 2), key = open.map(g => g.text).join('|'), el = $('goals'); if (el.dataset.seen === key) return; el.dataset.seen = key;
   el.replaceChildren(...open.map(g => { const l = document.createElement('li'); l.textContent = g.text; return l; }));
 }
+let bandKey = '';
+function bands(q) { // the kept groups, and a place to keep what is chosen now
+  const key = q.bands.map(b => b.n + ':' + b.icon).join() + '+' + q.free, box = $('bands');
+  if (key !== bandKey) {
+    bandKey = key;
+    box.replaceChildren(...q.bands.map(b => {
+      const e = document.createElement('button'); e.append(picture(b.icon)); e.insertAdjacentHTML('beforeend', `<kbd>${b.n}</kbd><b></b><u></u>`);
+      e.title = `Group ${b.n}: click to select, double click to go there, Shift + click to replace it with what is selected, right click to disband`;
+      e.onclick = v => { if (v.shiftKey || v.ctrlKey) keepGroup(b.n); else { recall(b.n); if (v.detail > 1) centre(); } view.focus(); };
+      e.oncontextmenu = v => { v.preventDefault(); x.eb_press(game, 700 + b.n); reads = 0; note({ text: `Group ${b.n} disbanded.`, tone: 0, x: -1 }); view.focus(); }; return e;
+    }));
+    if (q.free) { const e = document.createElement('button'), n = q.free; e.className = 'new'; e.innerHTML = `<kbd>${n}</kbd>+`; e.title = `Keep what is selected as group ${n} ${n < 10 ? ` (Shift + ${n})` : ''}`; e.setAttribute('aria-label', e.title); e.onclick = () => { keepGroup(n); view.focus(); }; box.append(e); }
+    // Words keep clear of a second row.
+    $('notes').style.bottom = 252 + Math.max(0, box.offsetHeight - 52) + 'px';
+  }
+  q.bands.forEach((b, i) => { const e = box.children[i]; show(e.querySelector('b'), '' + b.count); e.querySelector('u').style.width = b.hp * 100 + '%'; e.classList.toggle('on', b.on); e.classList.toggle('hot', b.hot); e.setAttribute('aria-label', `Group ${b.n}, ${b.count} followers${b.hot ? ', fighting' : ''}`); });
+}
+function keepGroup(n) { x.eb_group(game, n, true); reads = 0; readPanel(); note({ text: panel.bands.some(b => b.n === n) ? `Group ${n} kept.` : `Group ${n} is empty.`, tone: 0, x: -1 }); }
 function tile(kind, extra) { const d = document.createElement('div'); d.append(picture(kind)); if (extra) { const b = document.createElement('b'); b.textContent = extra; d.append(b); } return d; }
 function card(q) {
   const c = $('card'); c.classList.toggle('empty', !q.title); if (!q.title) return;
@@ -261,7 +312,7 @@ function buttons(q) {
   if (key !== deckKey) {
     deckKey = key; tipFor = null; $('tip').hidden = true; deck.length = 0;
     $('deck').replaceChildren(...q.buttons.map((b, i) => { const e = document.createElement('button'); e.append(picture(b.icon)); e.insertAdjacentHTML('beforeend', '<kbd></kbd><span class="pips"></span><span class="wait" hidden></span>'); e.querySelector('kbd').textContent = b.key === 'Delete' ? 'Del' : b.key; e.setAttribute('aria-label', b.name);
-      e.onclick = () => { x.eb_press(game, b.code); reads = 0; $('view').focus(); }; e.onmouseenter = () => { tipFor = i; tip(); }; e.onmouseleave = () => { tipFor = null; $('tip').hidden = true; }; deck.push(e); return e; }));
+      e.onclick = () => { act(b.code); reads = 0; $('view').focus(); }; e.onmouseenter = () => { tipFor = i; tip(); }; e.onmouseleave = () => { tipFor = null; $('tip').hidden = true; }; deck.push(e); return e; }));
   }
   q.buttons.forEach((b, i) => { const e = deck[i], w = e.querySelector('.wait'); e.classList.toggle('no', !b.ok); e.classList.toggle('on', q.mode === 3 && b.code === 500); w.hidden = b.wait <= 0; if (b.wait > 0) { w.style.setProperty('--p', b.wait / b.full * 100 + '%'); show(w, '' + Math.ceil(b.wait)); } show(e.querySelector('.pips'), 'I'.repeat(b.level)); });
   if (tipFor !== null) tip();
@@ -300,13 +351,13 @@ let cursorNow = -1; function cursor(n) { if (n !== cursorNow) { cursorNow = n; $
 const view = $('view');
 addEventListener('mousemove', e => {
   mouse.x = e.clientX; mouse.y = e.clientY; mouse.inside = true; mouse.on = e.target === view;
-  if (mouse.pan) { const k = cam.d * 2 * Math.tan(FOV / 2) / screenH; if (e.shiftKey || e.altKey) cam.turn -= (e.clientX - mouse.pan[0]) * .006; else slide((mouse.pan[0] - e.clientX) * k, (mouse.pan[1] - e.clientY) * k * 1.28); mouse.pan = [e.clientX, e.clientY]; }
+  if (mouse.pan) { const k = cam.d * 2 * Math.tan(FOV / 2) / screenH; if (mouse.spin || e.altKey || e.shiftKey) cam.turn -= (e.clientX - mouse.pan[0]) * .006; else slide((mouse.pan[0] - e.clientX) * k, (mouse.pan[1] - e.clientY) * k * 1.28); mouse.pan = [e.clientX, e.clientY]; }
   if (mouse.down) { const [a, b] = mouse.down, far = Math.hypot(e.clientX - a, e.clientY - b) > 6; if (far) mouse.drag = true; const s = $('box'); s.hidden = !mouse.drag; if (mouse.drag) Object.assign(s.style, { left: Math.min(a, e.clientX) + 'px', top: Math.min(b, e.clientY) + 'px', width: Math.abs(e.clientX - a) + 'px', height: Math.abs(e.clientY - b) + 'px' }); }
 });
 document.addEventListener('mouseleave', () => { mouse.inside = false; mouse.on = false; });
 view.addEventListener('mousedown', e => {
   if (!playing || paused) return; e.preventDefault(); view.focus(); mouse.x = e.clientX; mouse.y = e.clientY;
-  if (e.button === 1) { mouse.pan = [e.clientX, e.clientY]; return; }
+  if (e.button === 1) { mouse.pan = [e.clientX, e.clientY]; mouse.spin = e.altKey || e.shiftKey; return; }
   x.eb_hover(game, ...ray(e.clientX, e.clientY));
   if (e.button === 2) { x.eb_command(game); reads = 0; }
   if (e.button === 0) { if (x.eb_spend(game, e.shiftKey)) { reads = 0; return; } mouse.down = [e.clientX, e.clientY]; mouse.drag = false; }
@@ -328,23 +379,26 @@ let lastGroup = [0, 0];
 function recall(n) { x.eb_group(game, n, false); reads = 0; }
 addEventListener('keydown', e => {
   sound?.wake(); const open = ['help', 'options', 'saves'].find(id => !$(id).hidden);
-  if (e.key === 'Escape') { if (open) { $(open).hidden = true; return; } if (!playing || over) return; if (!paused && panel?.mode) { x.eb_press(game, 600); reads = 0; } else pause(!paused); return; }
+  if (e.target.type === 'text' && e.key !== 'Escape' && !((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's')) return;
+  if (e.key === 'Escape') { if (open) { $(open).hidden = true; return; } if (!playing || over) return; if (!paused && !$('plans').hidden) { togglePlans(false); view.focus(); return; } if (!paused && panel?.mode) { x.eb_press(game, 600); reads = 0; } else pause(!paused); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (playing && !over && !e.repeat) saveNow(); return; }
   if (!playing || paused || open || !$('end').hidden) return;
   if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { keys.add('Shift' + e.key.slice(5)); e.preventDefault(); return; }
   if (e.key.startsWith('Arrow')) { keys.add(e.key); e.preventDefault(); return; }
   if (e.code === 'Comma' || e.code === 'Period') { keys.add(e.code); return; } if (e.key === 'Home') { spinBy(0); return; }
   const digit = /^Digit([1-9])$/.exec(e.code);
-  if (digit) { const n = +digit[1]; e.preventDefault(); if (e.ctrlKey || e.shiftKey) { x.eb_group(game, n, true); note({ text: `Group ${n} kept.`, tone: 0, x: -1 }); } else { recall(n); if (lastGroup[0] === n && e.timeStamp - lastGroup[1] < 400) centre(); lastGroup = [n, e.timeStamp]; } return; }
+  if (digit) { const n = +digit[1]; e.preventDefault(); if (e.ctrlKey || e.shiftKey) keepGroup(n); else { recall(n); if (lastGroup[0] === n && e.timeStamp - lastGroup[1] < 400) centre(); lastGroup = [n, e.timeStamp]; } return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === ' ') { e.preventDefault(); if (alarm) lookAt(...alarm); return; }
+  if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); if (!e.repeat) { toggleRoster(); view.focus(); } return; }
   if (e.repeat) return; const k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
-  if (k === 'L') { toggleRoster(); return; }
   if (k === 'P') { pause(true); return; }
   if (k === 'Q') { recall(0); if (lastGroup[0] === 'Q' && e.timeStamp - lastGroup[1] < 400) centre(); lastGroup = ['Q', e.timeStamp]; return; }
-  if (k === 'W') { recall(11); centre(); return; } if (k === 'E') { recall(10); return; }
-  const b = panel?.buttons.find(b => b.key === k || k === 'Backspace' && b.key === 'Delete'); if (b) { x.eb_press(game, b.code); reads = 0; }
+  if (k === 'W') { recall(101); centre(); return; } if (k === 'E') { recall(100); return; }
+  const b = panel?.buttons.find(b => b.key === k || k === 'Backspace' && b.key === 'Delete'); if (b) { act(b.code); reads = 0; }
 });
+// Alt alone would open the browser's menu and end a drag that turns the view.
+for (const kind of ['keydown', 'keyup']) addEventListener(kind, e => { if (e.key === 'Alt' && playing) e.preventDefault(); });
 addEventListener('keyup', e => { keys.delete(e.key); keys.delete(e.code); if (e.key.startsWith('Arrow') || e.key === 'Shift') { keys.delete('ShiftLeft'); keys.delete('ShiftRight'); } }); addEventListener('blur', () => { keys.clear(); mouse.down = mouse.pan = null; $('box').hidden = true; });
 function centre() { const a = x.eb_middle(game, 0); if (a >= 0) lookAt(a, x.eb_middle(game, 1)); }
 
@@ -432,7 +486,7 @@ async function fromFile(file) {
 }
 
 // ---------- sheets ----------
-function closeUp() { toggleRoster(false); shelfButtons(); }
+function closeUp() { toggleRoster(false); togglePlans(false); shelfButtons(); }
 function pause(on) { paused = on; if (on && !over) autosave(); $('pause').hidden = !on; if (!on) view.focus(); else $('resume').focus(); }
 function apply() { if (sound) { sound.volume.music = settings.music / 100; sound.volume.sfx = settings.sfx / 100; sound.levels(); } $('vol-music').value = settings.music; $('vol-sfx').value = settings.sfx; $('speed').value = settings.speed; $('speedtext').textContent = settings.speed + '%'; $('edge').checked = settings.edge; }
 for (const [id, k] of [['vol-music', 'music'], ['vol-sfx', 'sfx'], ['speed', 'speed']]) $(id).oninput = e => { settings[k] = +e.target.value; apply(); keep(); if (k === 'sfx') sound?.play(4, .6); };
@@ -446,7 +500,8 @@ for (const id of ['howto', 'howto2']) $(id).onclick = () => { $('help').hidden =
 for (const b of document.querySelectorAll('.close')) b.onclick = () => { b.closest('.sheet').hidden = true; };
 $('lord').onclick = () => { recall(0); centre(); view.focus(); }; $('spin-l').onclick = () => { spinBy(-1); view.focus(); }; $('spin-r').onclick = () => { spinBy(1); view.focus(); }; $('north').onclick = () => { spinBy(0); view.focus(); };
 $('popbox').onclick = $('followers').onclick = () => { toggleRoster(); view.focus(); }; $('rosterclose').onclick = () => { toggleRoster(false); view.focus(); };
-$('idle').onclick = () => { recall(11); centre(); view.focus(); };
+$('planclose').onclick = () => { togglePlans(false); view.focus(); }; $('planmore').onclick = () => { change(0, 0); const e = $('planlist').lastChild; e?.scrollIntoView({ block: 'end' }); e?.firstChild.select(); };
+$('idle').onclick = () => { recall(101); centre(); view.focus(); };
 addEventListener('pointerdown', () => sound?.wake()); addEventListener('visibilitychange', () => { if (document.hidden && playing && !paused && !over) pause(true); });
 addEventListener('pagehide', () => { if (playing && !over && !paused) autosave(); });
 load().catch(e => { console.error(e); $('loadtext').textContent = 'The game could not start: ' + e.message; });

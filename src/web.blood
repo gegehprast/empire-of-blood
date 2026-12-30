@@ -208,6 +208,19 @@ pub fn roster_pick(h: u64, row: u32, mut out: [f32]) {
     if out.len() >= 2 { out[0] = x; out[1] = z }
 }
 
+/// The formations and the musters under way, as JSON.
+@export("eb_plans")
+pub fn plans(h: u64, mut out: [u8]) -> u32 { let text = std.hot.with_box(h) { t: empire.table.Table => std.json.encode(empire.table.plans(t)) }; hand(text, mut out) }
+/// Change them: see `empire.table.plan`.
+@export("eb_plan")
+pub fn plan(h: u64, what: u32, i: u32, kind: u32, n: u32) { std.hot.with_box_mut(h) { mut t: empire.table.Table => empire.table.plan(mut t, what.to_u64(), i.to_u64(), kind.to_u64(), n.to_u64()) } }
+@export("eb_plan_name")
+pub fn plan_name(h: u64, i: u32, text: [u8]) {
+    let words = std.bytes.to_str(text) catch { _ => return }
+    if words.len() > 80 { return }
+    std.hot.with_box_mut(h) { mut t: empire.table.Table => if i.to_u64() < t.plans.len() { t.plans[i.to_u64()].name = words.clone() } }
+}
+
 /// The whole game as text. When the buffer is too short nothing is written: lend a longer one.
 @export("eb_save")
 pub fn save(h: u64, mut out: [u8]) -> u32 { let text = std.hot.with_box_mut(h) { mut t: empire.table.Table => empire.save.write(mut t) }; hand(text, mut out) }

@@ -141,6 +141,7 @@ pub fn show(mut s: Scene, w: empire.sim.World, e: empire.sim.Event) {
         .PowerDone => s.cue(empire.sound.CLAIM, 0.0 - 1.0, 0.0, 0.7)
         .LordFell => s.cue(empire.sound.LOSS, 0.0 - 1.0, 0.0, 0.9)
         .LordRose => { s.cue(empire.sound.RISEN, 0.0 - 1.0, 0.0, 0.8); pillar(mut s, x, y, z, 1.0, 0.05, 0.05) }
+        .Mustered => s.cue(empire.sound.BELL, 0.0 - 1.0, 0.0, 0.8)
         .Won | .Lost => {}
     }
 }

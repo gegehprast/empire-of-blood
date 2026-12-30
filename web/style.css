@@ -64,6 +64,18 @@ i > u, #life u, #work u { position: absolute; inset: 0 auto 0 0; background: lin
 #rows span { grid-column: 3; } #rows em { grid-column: 3 / 5; grid-row: 2; font-style: normal; font-size: 15px; line-height: 1.1; color: var(--ash); }
 #rows small { grid-column: 4; grid-row: 1; font-size: 14px; color: var(--ash); }
 #rows i { grid-column: 3 / 5; grid-row: 3; height: 4px; border: 0; } #rows .t1 em { color: #f0d08c; } #rows .t2 em { color: #ff8474; } #rows .t3 u { background: linear-gradient(#d3aa62, #7d5a26); }
+#plans { position: absolute; right: 12px; top: 62px; bottom: 300px; width: 512px; pointer-events: none; display: flex; flex-direction: column; font-variant-numeric: lining-nums; }
+#plans header { display: flex; align-items: baseline; padding: 6px 6px 6px 14px; background: var(--panel); border: 1px solid var(--line); } #plans h2 { font-size: 22px; flex: 1; }
+#plans .scroll { overflow-y: auto; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-top: 0; scrollbar-color: var(--line) transparent; }
+#plans ul { list-style: none; margin: 0; padding: 0; } #planlist li { padding: 9px 14px 11px; border-bottom: 1px solid #2a1c14; }
+#plans input { font: inherit; font-size: 19px; color: var(--bone); background: none; border: 0; border-bottom: 1px solid transparent; padding: 0 0 2px; width: 240px; } #plans input:hover, #plans input:focus { border-color: var(--line); }
+.kinds { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 7px 0 9px; }
+.kinds > div { display: grid; grid-template-columns: 1fr 1fr 1fr; background: #0a0606; border: 1px solid #4a3626; } .kinds canvas { grid-column: 1 / 4; width: 100%; aspect-ratio: 1.25; object-fit: cover; display: block; }
+.kinds .none canvas { filter: grayscale(.9) brightness(.45); } .kinds b { font-weight: 400; font-size: 18px; text-align: center; align-self: center; } .kinds .none b { color: var(--ash); }
+.kinds button { background: none; border: 0; padding: 0; height: 27px; font-size: 19px; line-height: 1; color: var(--gilt); } .kinds button:hover { background: #2a1717; color: #fff; }
+.foot { display: flex; align-items: center; gap: 8px; } .foot .cost { flex: 1; margin: 0; display: flex; flex-wrap: wrap; gap: 3px 13px; font-size: 16px; color: var(--ash); } .foot .cost span { display: flex; gap: 5px; align-items: center; color: var(--bone); } .foot .cost .short { color: #ff7a68; }
+.foot .grand { padding: 5px 18px; font-size: 18px; } .grand:disabled { background: #1d1212; border-color: #4a3626; color: #8c7f70; cursor: default; }
+#coming li { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; border-bottom: 1px solid #2a1c14; color: #f0d08c; min-height: 42px; } #coming span { flex: 1; } #coming small { color: var(--ash); font-size: 15px; }
 #goals { list-style: none; margin: 14px 0 0; padding: 0; font-size: 16px; text-shadow: 0 1px 3px #000, 0 0 8px #000; }
 #goals li { padding: 3px 0 3px 22px; position: relative; color: var(--bone); }
 #goals li::before { content: ""; position: absolute; left: 3px; top: 10px; width: 8px; height: 8px; border: 1px solid var(--gilt); transform: rotate(45deg); }
@@ -74,6 +86,15 @@ i > u, #life u, #work u { position: absolute; inset: 0 auto 0 0; background: lin
 #notes p { margin: 0; transition: opacity .8s; pointer-events: auto; }
 #notes .t1 { color: #ffb08d; } #notes .t2 { color: #ff6d5e; } #notes .t3 { color: #f0d08c; }
 #notes .far { cursor: pointer; }
+#bands { position: absolute; left: calc(50% - 80px); bottom: 182px; transform: translateX(-50%); width: min(620px, calc(100vw - 636px)); display: flex; flex-wrap: wrap-reverse; gap: 5px; pointer-events: none; }
+#bands button { position: relative; width: 52px; height: 52px; flex: none; padding: 0; background: #0a0606; border: 1px solid #4a3626; overflow: hidden; }
+#bands button:hover { border-color: var(--gilt); } #bands .on { border-color: var(--gilt); box-shadow: 0 0 0 1px var(--gilt); }
+#bands .hot { animation: hot 1s infinite alternate; } @keyframes hot { to { border-color: #ff4a3a; } }
+#bands canvas { width: 100%; height: 100%; display: block; }
+#bands kbd { position: absolute; left: 4px; top: 3px; font-size: 14px; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 3px #000; }
+#bands b { position: absolute; right: 4px; bottom: 3px; font-weight: 400; font-size: 16px; line-height: 1; text-shadow: 0 0 3px #000, 0 0 3px #000; font-variant-numeric: lining-nums; }
+#bands u { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--blood); }
+#bands .new { background: rgba(17, 11, 11, .7); border-style: dashed; color: var(--ash); font-size: 24px; } #bands .new:hover { color: #fff; }
 #hint { position: absolute; left: 50%; top: 84px; transform: translateX(-50%); font-size: 17px; text-shadow: 0 1px 2px #000, 0 0 8px #000; }
 
 #bottom { position: absolute; left: 0; right: 0; bottom: 0; height: 238px; display: grid; grid-template-columns: 238px minmax(0, 1fr) 398px; align-items: end; pointer-events: none; }
@@ -149,7 +170,7 @@ fieldset input:focus-visible + span { outline: 2px solid var(--gilt); }
 .slide input, .tick input { accent-color: var(--blood); }
 .tick { width: 428px; }
 #endtext { margin: 0; max-width: 420px; text-align: center; }
-@media (max-width: 1250px) { #top { gap: 14px; } .purse small { display: none; } .purse { min-width: 66px; } #rivals em { display: none; } #bottom { grid-template-columns: 238px minmax(0, 1fr) 330px; } #deck { width: 330px; grid-auto-rows: 60px; } #card { grid-template-columns: 110px minmax(0, 1fr); } #face { width: 110px; height: 110px; } }
+@media (max-width: 1250px) { #bands { left: calc(50% - 46px); width: min(620px, calc(100vw - 568px)); } #top { gap: 14px; } .purse small { display: none; } .purse { min-width: 66px; } #rivals em { display: none; } #bottom { grid-template-columns: 238px minmax(0, 1fr) 330px; } #deck { width: 330px; grid-auto-rows: 60px; } #card { grid-template-columns: 110px minmax(0, 1fr); } #face { width: 110px; height: 110px; } }
 @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
 @media (max-height: 760px) { #goals { display: none; } }
-@media (prefers-reduced-motion: reduce) { #notes p { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #notes p { transition: none; } #bands .hot { animation: none; border-color: #ff4a3a; } }

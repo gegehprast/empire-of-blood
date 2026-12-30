@@ -64,6 +64,8 @@ pub struct Unit {
     pub hurt_by: Mark = .None
     /// Seconds since it last struck or was struck.
     pub calm: f32 = 60.0
+    /// The muster it was trained for, until it has joined its group.
+    pub band: u64 = 0
 }
 
 @derive(Copy, std.Json)
@@ -75,7 +77,9 @@ pub struct House {
     /// Seconds since it was last struck.
     pub calm: f32 = 60.0
     pub hp: f32, pub built: f32 = 1.0
-    pub queue: empire.save.Six, pub queued: u64 = 0, pub done: f32 = 0.0
+    pub queue: empire.save.Six, pub queued: u64 = 0,
+    /// Which muster each one in the queue is for, or 0.
+    pub bands: empire.save.Six = empire.save.Six { v: [0, 0, 0, 0, 0, 0] }, pub done: f32 = 0.0
     pub rx: f32 = 0.0, pub rz: f32 = 0.0, pub rally: bool = false
     pub cool: f32 = 0.0, pub busy: u64 = 0, pub was_busy: u64 = 0
     pub age: f32 = 0.0, pub flash: f32 = 0.0
@@ -104,9 +108,20 @@ pub struct Shot { pub x: f32, pub y: f32, pub z: f32, pub sx: f32, pub sy: f32, 
 @derive(Copy, std.Json)
 pub struct Storm { pub x: f32, pub z: f32, pub left: f32, pub owner: u64 }
 
+/// A formation on its way: paid for in full, and trained as the halls find time.
+@derive(std.Json)
+pub struct Muster {
+    pub id: u64, pub name: str
+    /// Of kinds 0 to 5, how many still have to be put in a queue.
+    pub left: empire.save.Six
+    pub size: u64, pub come: u64 = 0
+    /// The numbered group they will form; 0 for none.
+    pub group: u64 = 0, pub done: bool = false
+}
+
 /// What happened, for eyes and ears.
 @derive(Copy, Eq)
-pub enum What { Clash, Claw, Smash, Loose, Thud, HexCast, HexHit, FireCast, FireHit, Death, HouseDone, HouseDown, Chop, Dig, TreeDown, Claimed, LandLost, Trained, Alarm, Howl, Roar, StormCast, RaiseCast, BatsCast, PowerDone, SideFallen, Dusk, Dawn, Won, Lost, LordFell, LordRose, Placed, Bleed }
+pub enum What { Clash, Claw, Smash, Loose, Thud, HexCast, HexHit, FireCast, FireHit, Death, HouseDone, HouseDown, Chop, Dig, TreeDown, Claimed, LandLost, Trained, Alarm, Howl, Roar, StormCast, RaiseCast, BatsCast, PowerDone, SideFallen, Dusk, Dawn, Won, Lost, LordFell, LordRose, Placed, Bleed, Mustered }
 @derive(Copy)
 pub struct Event { pub what: What, pub x: f32, pub z: f32, pub a: u64, pub b: u64 }
 
@@ -143,6 +158,9 @@ pub struct World {
     pub cleared: Vec<u32>
     /// Whose land the dragon burnt last.
     pub burnt: u64
+    pub musters: Vec<Muster>
+    /// The number the last muster got.
+    pub mustered: u64
 }
 
 pub fn World.new(seed: u64, level: u64) -> World {
@@ -153,7 +171,7 @@ pub fn World.new(seed: u64, level: u64) -> World {
         rooted: Vec.filled<u32>(SIZE * SIZE, 0), site: Vec.filled<u16>(SIZE * SIZE, 0), tight: Vec.filled<u8>(SIZE * SIZE, 0)
         fields: [], budget: 0, walls_at: 0, heads: [], nexts: []
         seen: Vec.filled<u8>(96 * 96, 0), sight: Vec.filled<u8>(96 * 96, 0)
-        raids: [150.0, 330.0, 900.0], burnt: 7, cleared: []
+        raids: [150.0, 330.0, 900.0], burnt: 7, cleared: [], musters: [], mustered: 0
         ground: move ground
     }
     for i in 0..w.ground.trees.len() { let t = w.ground.trees[i]; w.rooted[at(t.x, t.z)] = (i + 1).to_u32() }
@@ -457,6 +475,7 @@ pub fn train(mut w: World, slot: u64, kind: u64) -> bool {
     if !afford(w, h.owner, k.gold, k.wood, k.blood) { return false }
     pay(mut w, h.owner, k.gold, k.wood, k.blood)
     w.houses[slot].queue.v[h.queued] = kind
+    w.houses[slot].bands.v[h.queued] = 0
     w.houses[slot].queued += 1
     true
 }
@@ -468,6 +487,8 @@ pub fn untrain(mut w: World, slot: u64) {
     w.sides[h.owner].wood += k.wood.to_f32()
     w.sides[h.owner].blood += k.blood.to_f32()
     w.houses[slot].queued -= 1
+    let band = h.bands.v[h.queued - 1]
+    if band > 0 { for i in 0..w.musters.len() { if w.musters[i].id == band { w.musters[i].size = w.musters[i].size.saturating_sub(1) } } }
     if h.queued == 1 { w.houses[slot].done = 0.0 }
 }
 
@@ -1271,8 +1292,11 @@ priv fn tend(mut w: World, i: u64) {
                 let far = k.w.to_f32() * 0.5 + 1.2
                 let s = spawn(mut w, kind, h.owner, h.x + a.sin() * far, std.f32.min(h.z + a.cos() * far, 188.0))
                 w.units[s].face = a
-                greet(mut w, s, i, rx, rz)
-                for q in 1..6 { w.houses[i].queue.v[q - 1] = h.queue.v[q] }
+                let band = h.bands.v[0]
+                w.units[s].band = band
+                if band > 0 { for m in 0..w.musters.len() { if w.musters[m].id == band { w.musters[m].come += 1 } } }
+                if band > 0 && !u.works { assemble(mut w, s) } else { greet(mut w, s, i, rx, rz) }
+                for q in 1..6 { w.houses[i].queue.v[q - 1] = h.queue.v[q]; w.houses[i].bands.v[q - 1] = h.bands.v[q] }
                 w.houses[i].queued = h.queued - 1
                 w.houses[i].done = 0.0
                 tell(mut w, .Trained, h.x, h.z, kind, h.owner)
@@ -1292,6 +1316,99 @@ priv fn tend(mut w: World, i: u64) {
                 if k.missile == .Hex { tell(mut w, .HexCast, h.x, h.z, 1, 0) }
             }
         }
+    }
+}
+
+/// Fighters of a formation gather where the Citadel points, or before its doors.
+priv fn assemble(mut w: World, s: u64) {
+    for i in 0..w.houses.len() {
+        let h = w.houses[i]
+        if h.kind != empire.lore.CITADEL || h.life != .Alive || h.owner != w.units[s].owner { continue }
+        let (x, z) = if h.rally { (h.rx, h.rz) } else { let (a, c) = facing(h.turn).sin_cos(); (h.x + a * 9.5, h.z + c * 9.5) }
+        // Side by side, not all on one spot.
+        let k = w.units[s].band * 5 + s
+        march(mut w, [s], std.f32.clamp(x + ((k % 5).to_f32() - 2.0) * 1.4, 3.0, 188.0), std.f32.clamp(z + (k / 5 % 3).to_f32() * 1.4, 3.0, 188.0), .Hunt)
+        return
+    }
+}
+
+// ---------- formations ----------
+
+/// What a formation asks for, and whether each thing is there.
+@derive(Copy, std.Json)
+pub struct Need { pub gold: u64, pub wood: u64, pub blood: u64, pub pop: u64, pub room: bool, pub hall: bool, pub sanctum: bool, pub ok: bool }
+
+priv fn trainer(kind: u64) -> u64 { if kind == empire.lore.THRALL { empire.lore.CITADEL } else if kind == empire.lore.SORCERESS || kind == empire.lore.GARGOYLE { empire.lore.SANCTUM } else { empire.lore.HALL } }
+
+pub fn need(w: World, n: empire.save.Six) -> Need {
+    let q = Need { gold: 0, wood: 0, blood: 0, pop: 0, room: true, hall: true, sanctum: true, ok: true }
+    let count: u64 = 0
+    for k in 0..6 {
+        let u = empire.lore.unit(k)
+        q.gold += u.gold * n.v[k]
+        q.wood += u.wood * n.v[k]
+        q.blood += u.blood * n.v[k]
+        q.pop += u.pop * n.v[k]
+        count += n.v[k]
+        if n.v[k] == 0 { continue }
+        let there = false
+        for h in w.houses { if h.life == .Alive && h.owner == 0 && h.built >= 1.0 && h.kind == trainer(k) { there = true } }
+        if !there { if trainer(k) == empire.lore.HALL { q.hall = false } else if trainer(k) == empire.lore.SANCTUM { q.sanctum = false } }
+    }
+    // Those already in training, or promised to another muster, have their beds.
+    let taken: u64 = 0
+    for h in w.houses { if h.life == .Alive && h.owner == 0 { for i in 0..h.queued { taken += empire.lore.unit(h.queue.v[i]).pop } } }
+    for m in w.musters { for k in 0..6 { taken += m.left.v[k] * empire.lore.unit(k).pop } }
+    q.room = room_left(w, 0, taken + q.pop)
+    q.ok = count > 0 && q.room && q.hall && q.sanctum && afford(w, 0, q.gold, q.wood, q.blood)
+    q
+}
+/// Pay for a formation and set the halls to work. False when something is lacking.
+pub fn muster(mut w: World, name: str, n: empire.save.Six, group: u64) -> bool {
+    let q = need(w, n)
+    if !q.ok { return false }
+    pay(mut w, 0, q.gold, q.wood, q.blood)
+    let size: u64 = 0
+    for c in n.v { size += c }
+    w.mustered += 1
+    w.musters.push(Muster { id: w.mustered, name: name.clone(), left: n, size: size, group: group })
+    feed(mut w)
+    true
+}
+/// Call off whoever is not yet in a queue, and take their price back.
+pub fn dismiss(mut w: World, i: u64) {
+    if i >= w.musters.len() { return }
+    for k in 0..6 {
+        let n = w.musters[i].left.v[k]
+        let u = empire.lore.unit(k)
+        w.sides[0].gold += (u.gold * n).to_f32()
+        w.sides[0].wood += (u.wood * n).to_f32()
+        w.sides[0].blood += (u.blood * n).to_f32()
+        w.musters[i].size = w.musters[i].size.saturating_sub(n)
+        w.musters[i].left.v[k] = 0
+    }
+}
+/// Pass musters on to the least busy halls, two at a time, and note which are complete.
+priv fn feed(mut w: World) {
+    for m in 0..w.musters.len() {
+        if w.musters[m].done { continue }
+        let id = w.musters[m].id
+        for k in 0..6 {
+            while w.musters[m].left.v[k] > 0 {
+                let best: u64 = 2
+                let who: Option<u64> = .None
+                for i in 0..w.houses.len() { let h = w.houses[i]; if h.life == .Alive && h.owner == 0 && h.built >= 1.0 && h.kind == trainer(k) && h.queued < best { best = h.queued; who = .Some(i) } }
+                let .Some(i) = who else { break }
+                w.houses[i].queue.v[best] = k
+                w.houses[i].bands.v[best] = id
+                w.houses[i].queued += 1
+                w.musters[m].left.v[k] -= 1
+            }
+        }
+        let waiting: u64 = 0
+        for c in w.musters[m].left.v { waiting += c }
+        for h in w.houses { if h.life == .Alive && h.owner == 0 { for i in 0..h.queued { if h.bands.v[i] == id { waiting += 1 } } } }
+        if waiting == 0 { w.musters[m].done = true; tell(mut w, .Mustered, 0.0 - 1.0, 0.0, id, 0) }
     }
 }
 
@@ -1575,5 +1692,6 @@ priv fn second(mut w: World) {
     }
     empire.mind.beasts(mut w)
     wild(mut w)
+    feed(mut w)
     if count[0] == 16 && w.sides[1].fallen && w.sides[2].fallen && w.sides[3].fallen { w.over = 1; tell(mut w, .Won, 96.0, 96.0, 0, 0) }
 }

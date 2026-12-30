@@ -35,3 +35,15 @@ test "what is no save, or a damaged one, is refused" {
     assert empire.save.read(text.replace("\"burnt\"", "\"mislaid\""), rigs()).is_none()
     assert empire.save.read(text, rigs()).is_some()
 }
+
+test "formations and musters are kept, and saves from before them still open" {
+    let t = empire.table.Table.new(7, 1, rigs())
+    empire.table.plan(mut t, 2, 0, 3, 7)
+    let text = empire.save.write(mut t)
+    let .Some(q) = empire.save.read(text, rigs()) else { assert false; return }
+    assert q.plans.len() == 3 && q.plans[0].n.v[3] == 7 && q.plans[0].name == "Raiders"
+    let old = text.replace("\"bands\"", "\"nil\"").replace("\"band\"", "\"nil\"").replace("\"musters\"", "\"nil\"").replace("\"mustered\"", "\"nil\"").replace("\"plans\"", "\"nil\"")
+    assert old != text
+    let .Some(p) = empire.save.read(old, rigs()) else { assert false; return }
+    assert p.plans[0].n.v[3] == 0 && p.w.musters.is_empty()
+}

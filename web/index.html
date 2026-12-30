@@ -15,7 +15,7 @@
     <div class="purse"><span class="coin gold"></span><b id="gold">0</b><small>Gold</small></div>
     <div class="purse"><span class="coin wood"></span><b id="wood">0</b><small>Timber</small></div>
     <div class="purse"><span class="coin blood"></span><b id="blood">0</b><small>Blood</small></div>
-    <div class="purse" id="popbox" title="Followers (L)"><span class="coin pop"></span><b id="pop">0</b><small>Followers</small></div>
+    <div class="purse" id="popbox" title="Followers (Tab)"><span class="coin pop"></span><b id="pop">0</b><small>Followers</small></div>
     <div id="day"><canvas id="dial" width="96" height="48"></canvas><span id="daytext"></span></div>
     <div id="rivals"></div>
     <button id="menu" class="plain">Menu</button>
@@ -24,7 +24,7 @@
   <aside id="left">
     <button id="lord" class="plain"><canvas width="96" height="96"></canvas><i><u></u></i><span>The Lord</span><kbd>Q</kbd></button>
     <button id="idle" class="plain" hidden><b></b> <span></span> <kbd>W</kbd></button>
-    <button id="followers" class="plain">All followers <kbd>L</kbd></button>
+    <button id="followers" class="plain">All followers <kbd>Tab</kbd></button>
     <ol id="goals"></ol>
   </aside>
 
@@ -33,11 +33,21 @@
     <div id="rows"></div>
   </aside>
 
+  <aside id="plans" hidden aria-label="Formations">
+    <header><h2>Formations</h2><button id="planmore" class="plain">Add another</button><button id="planclose" class="plain">Close</button></header>
+    <div class="scroll">
+      <div id="mustering" hidden><ul id="coming"></ul></div>
+      <ul id="planlist"></ul>
+    </div>
+  </aside>
+
   <div id="notes" aria-live="polite"></div>
   <div id="hint"></div>
 
+  <div id="bands" role="group" aria-label="Groups"></div>
+
   <footer id="bottom">
-    <section id="mapbox"><div id="compass"><button id="spin-l" class="plain" aria-label="Turn the view left" title="Turn the view (,)"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2-5M7 3v4h4"/></svg></button><button id="north" class="plain" aria-label="Face north" title="Face north (Home)"><svg viewBox="0 0 24 24"><path d="M12 3l4 9H8Z" fill="#c5272c" stroke="none"/><path d="M12 21l4-9H8Z"/></svg></button><button id="spin-r" class="plain" aria-label="Turn the view right" title="Turn the view (.)"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-5M17 3v4h-4"/></svg></button></div><canvas id="map" width="384" height="384"></canvas><p id="land"></p></section>
+    <section id="mapbox"><div id="compass"><button id="spin-l" class="plain" aria-label="Turn the view left" title="Turn the view (, or Alt + middle drag)"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2-5M7 3v4h4"/></svg></button><button id="north" class="plain" aria-label="Face north" title="Face north (Home)"><svg viewBox="0 0 24 24"><path d="M12 3l4 9H8Z" fill="#c5272c" stroke="none"/><path d="M12 21l4-9H8Z"/></svg></button><button id="spin-r" class="plain" aria-label="Turn the view right" title="Turn the view (. or Alt + middle drag)"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-5M17 3v4h-4"/></svg></button></div><canvas id="map" width="384" height="384"></canvas><p id="land"></p></section>
     <section id="card">
       <canvas id="face" width="192" height="192"></canvas>
       <div id="facts"><h2 id="title"></h2><div id="life"><u></u><span></span></div><p id="stats"></p><p id="about"></p><div id="work"><u></u></div><div id="queue"></div></div>
@@ -84,6 +94,7 @@
         <p><b>Blood</b> comes from killing. Deer and wild boar are the easy way: right-click one with fighters, and they hunt on through the herd. Herds grow back.</p>
         <p><b>The peoples</b> all hate you. Dwarves and elves are at war, humans and dwarves are friends and send each other help, and humans leave the elves alone.</p>
         <p><b>Wounds and repairs.</b> Followers heal on land you hold, once out of the fight. For a damaged building, select it and press T: the closest thrall mends it, then goes back to its work.</p>
+        <p><b>Formations.</b> Select the Citadel and press F to draw up formations. Muster pays for a whole one, your halls train it, and it gathers as a numbered group at the Citadel, or where you right-click with the Citadel selected.</p>
         <p><b>Night</b> makes your fighters stronger; daylight weakens them. Build by day and march at dusk.</p>
         <p><b>Lairs</b> of trolls, werewolves and the dragon look empty beside a rival's army. They are not. Bring many fighters, and the Lord.</p>
       </div>
@@ -95,12 +106,12 @@
         <dt>T</dt><dd>Repair the selected building</dd>
         <dt>F, then R</dt><dd>Move a building, and turn it</dd>
         <dt>A, S, H</dt><dd>Attack-march, stop, hold</dd>
-        <dt>L</dt><dd>List all followers and what they do</dd>
+        <dt>Tab</dt><dd>List all followers and what they do</dd>
         <dt>Q, W, E</dt><dd>The Lord, idle thrall, all fighters</dd>
-        <dt>Shift or Ctrl + 1 to 9</dt><dd>Keep a group</dd>
-        <dt>1 to 9</dt><dd>Call it; twice to look at it</dd>
+        <dt>Shift or Ctrl + 1 to 9</dt><dd>Keep a group, or click + above the card</dd>
+        <dt>1 to 9</dt><dd>Call it, or click its tile; twice to look at it. Groups past 9 are called by click</dd>
         <dt>Arrows, screen edge, middle drag</dt><dd>Move the view</dd>
-        <dt>, and . or Shift + middle drag</dt><dd>Turn the view; Home faces north</dd>
+        <dt>, and . or Alt + middle drag</dt><dd>Turn the view; Home faces north</dd>
         <dt>Wheel</dt><dd>Zoom</dd>
         <dt>Space</dt><dd>Go to the last alarm</dd>
         <dt>Ctrl + S</dt><dd>Save</dd>
