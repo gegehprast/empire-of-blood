@@ -175,21 +175,36 @@ priv fn rock(mut g: empire.geo.Mesh, size: f32, seed: u64, n: u64) {
     g.home()
 }
 
+/// A few tufts, each a spray of blades that bend outward from one root.
 priv fn grass(mut g: empire.geo.Mesh) {
     let rng = std.rand.seeded(77)
-    for _ in 0..34 {
-        let a = rng.range_f32(0.0, 6.283)
-        let d = rng.unit_f32().sqrt() * 0.75
-        let p = v(a.sin() * d, 0.0 - 0.03, a.cos() * d)
-        let h = rng.range_f32(0.16, 0.42)
-        let lean = v(rng.range_f32(-0.16, 0.16), h, rng.range_f32(-0.16, 0.16))
-        let s = v(rng.range_f32(-1.0, 1.0), 0.0, rng.range_f32(-1.0, 1.0)).unit().scale(0.02)
-        g.paint(if rng.below(3) == 0 { 0x75703C } else { 0x55602F }, empire.geo.LEAF)
-        let n = v(0.0, 1.0, 0.0)
-        let i0 = g.vert(p.sub(s), n, 0.35)
-        let i1 = g.vert(p.add(s), n, 0.35)
-        let i2 = g.vert(p.add(lean), n, 1.0)
-        g.face(i0, i1, i2)
+    for t in 0..6 {
+        let a = t.to_f32() * 2.4 + rng.range_f32(0.0, 0.8)
+        let d = if t == 0 { 0.0 } else { rng.range_f32(0.28, 0.72) }
+        let root = v(a.sin() * d, 0.0, a.cos() * d)
+        let tall = rng.range_f32(0.24, 0.44)
+        for i in 0..12 {
+            let b = i.to_f32() * 0.524 + rng.range_f32(0.0 - 0.3, 0.3)
+            let out = v(b.sin(), 0.0, b.cos())
+            let side = v(b.cos(), 0.0, 0.0 - b.sin()).scale(rng.range_f32(0.010, 0.017))
+            let h = tall * rng.range_f32(0.65, 1.0)
+            let bend = h * rng.range_f32(0.25, 0.75)
+            let p = root.add(out.scale(rng.range_f32(0.01, 0.06)))
+            let mid = p.add(out.scale(bend * 0.3)).add(v(0.0, h * 0.6, 0.0))
+            let tip = p.add(out.scale(bend)).add(v(0.0, h, 0.0))
+            g.paint(if rng.below(3) == 0 { 0x75703C } else { 0x55602F }, empire.geo.BLADE)
+            let n = v(out.x * 0.35, 1.0, out.z * 0.35).unit()
+            // The foot goes a little into the ground.
+            let foot = p.sub(v(0.0, 0.06, 0.0))
+            let i0 = g.vert(foot.sub(side), n, 0.3)
+            let i1 = g.vert(foot.add(side), n, 0.3)
+            let i2 = g.vert(mid.sub(side.scale(0.75)), n, 0.8)
+            let i3 = g.vert(mid.add(side.scale(0.75)), n, 0.8)
+            let i4 = g.vert(tip, n, 1.0)
+            g.face(i0, i1, i3)
+            g.face(i0, i3, i2)
+            g.face(i2, i3, i4)
+        }
     }
 }
 

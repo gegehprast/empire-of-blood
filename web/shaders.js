@@ -51,7 +51,12 @@ vec3 veil(vec3 c, vec3 p){
   float d=length(uEye-p); float haze=1.-exp(-max(d-45.,0.)*.012);
   return mix(c,uSky*.5+uSunCol*.03,haze*.7); }`;
 
-const MODEL_VS = depthOnly => HEAD + NOISE + `
+const GROUND = `
+uniform highp sampler2D uHeights; uniform float uSize;
+float ground(vec2 p){ vec2 q=clamp(p,vec2(0.),vec2(uSize-.001)); ivec2 i=ivec2(q); vec2 f=q-vec2(i);
+  float a=texelFetch(uHeights,i,0).r,b=texelFetch(uHeights,i+ivec2(1,0),0).r,c=texelFetch(uHeights,i+ivec2(0,1),0).r,d=texelFetch(uHeights,i+ivec2(1,1),0).r; return mix(mix(a,b,f.x),mix(c,d,f.x),f.y); }`;
+
+const MODEL_VS = depthOnly => HEAD + NOISE + GROUND + `
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor; layout(location=2) in vec3 aCol; layout(location=3) in vec2 aMat; layout(location=4) in vec3 aBone;
 layout(location=5) in vec4 iAt; layout(location=6) in vec4 iPose; layout(location=7) in vec4 iTint; layout(location=8) in vec4 iMore;
 uniform mat4 uView; uniform highp sampler2D uBones; uniform float uTime;
@@ -62,7 +67,10 @@ void main(){
   if(row>=0){ mat3x4 m=boneAt(aBone.x,row); if(aBone.z>0.) m=m*(1.-aBone.z)+boneAt(aBone.y,row)*aBone.z; p=vec4(aPos,1.)*m; n=vec4(aNor,0.)*m; }
   float s=iPose.x, c=cos(iAt.w), d=sin(iAt.w); mat3 r=mat3(c,0.,-d, 0.,1.,0., d,0.,c);
   vec3 w=r*(p*s);
-  if(iMore.x>0.){ float h=max(p.y,0.); float g=sin(uTime*1.3+iAt.x*.35+iAt.z*.27)+.5*sin(uTime*2.9+iAt.x*.9+p.x); w.xz+=vec2(.8,.45)*g*h*h*.0045*iMore.x; if(aMat.x==6.) w+=.025*iMore.x*sin(uTime*4.+aPos.yzx*9.); }
+  if(aMat.x==14.){ // Grass: every blade stands on the ground below it, and only its upper part gives way to the wind.
+    vec2 at=w.xz+iAt.xz; float h=max(w.y,0.), g=sin(uTime*1.4+at.x*.35+at.y*.27)+.4*sin(uTime*2.7+at.x*1.1-at.y*.6);
+    w.y+=ground(at)-iAt.y; w.xz+=vec2(.8,.45)*g*h*h*.35; }
+  else if(iMore.x>0.){ float h=max(p.y,0.); float g=sin(uTime*1.3+iAt.x*.35+iAt.z*.27)+.5*sin(uTime*2.9+iAt.x*.9+p.x); w.xz+=vec2(.8,.45)*g*h*h*.0045*iMore.x; if(aMat.x==6.) w+=.025*iMore.x*sin(uTime*4.+aPos.yzx*9.); }
   if(aMat.x==9. && row<0){ w+=.05*sin(uTime*3.+aPos.x*3.+aPos.y*1.7+iAt.x)*n; }
   w+=iAt.xyz; vObj=aPos; vWorld=w; vNor=r*n; vCol=aCol; vMat=vec2(aMat.x,0.); vShade=aMat.y; vTint=iTint; vMore=iMore; vFlags=vec3(iPose.z,iPose.w,s);
   gl_Position=uView*vec4(w,1.); }`;
@@ -102,18 +110,14 @@ void main(){ ${CUT}
   else if(m==11.){ vec3 g=q*vec3(7.5,7.5,6.); vec3 id=floor(g); float d=9.,d2=9.; for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)for(int z=-1;z<=1;z++){ vec3 k=id+vec3(x,y,z); float l=length(g-k-vec3(hash3(k),hash3(k+7.),hash3(k+13.))); if(l<d){d2=d;d=l;}else if(l<d2)d2=l; }
     float e=smoothstep(0.,.25,d2-d); c*=(.35+.8*e)*(.7+big*.7); rough=.42+.3*(1.-e); bump=vec3(d-.5)*.7; }
   else if(m==13.){ float l=fbm3(q*vec3(2.,5.,2.)); c*=.45+l*.75+fine*.35; bump=(vec3(noise3(q*6.),noise3(q*6.+4.),noise3(q*6.+8.))-.5)*1.1; rough=.95; c=mix(c,vec3(.10,.12,.05),smoothstep(.55,.75,fbm3(q*1.1+2.))*max(vNor.y,0.)*.8); }
+  else if(m==14.){ c*=(.45+big*.5)*mix(.3,1.,ao); through=.5; rough=.9; }
   n=normalize(n+bump*.5);
   // Snow settles on what faces the sky; vampire ground sickens what grows on it.
-  if(vMore.y>0.){ float g=dot(c,vec3(.33)); c=mix(c,m==6.?vec3(g*.9,g*.30,g*.26):c*vec3(.8,.66,.66),vMore.y*.85); }
+  if(vMore.y>0.){ float g=dot(c,vec3(.33)); c=mix(c,m==6.||m==14.?vec3(g*.9,g*.30,g*.26):c*vec3(.8,.66,.66),vMore.y*.85); }
   c*=mix(.5,1.,ao); vec3 col=lit(vWorld,n,c,rough,metal,ao,through)+glow;
   float rim=pow(1.-max(dot(n,v),0.),3.5); col+=(uSunCol*.35+uSky)*rim*.15*ao;
   if(vFlags.x>0.) col=mix(col,vec3(1.5,.12,.06),vFlags.x*.45); else if(vFlags.x<0.) col+=vec3(.25,.5,1.)*-vFlags.x*rim*2.;
   o=vec4(veil(col,vWorld),1.); }`;
-
-const GROUND = `
-uniform highp sampler2D uHeights; uniform float uSize;
-float ground(vec2 p){ vec2 q=clamp(p,vec2(0.),vec2(uSize-.001)); ivec2 i=ivec2(q); vec2 f=q-vec2(i);
-  float a=texelFetch(uHeights,i,0).r,b=texelFetch(uHeights,i+ivec2(1,0),0).r,c=texelFetch(uHeights,i+ivec2(0,1),0).r,d=texelFetch(uHeights,i+ivec2(1,1),0).r; return mix(mix(a,b,f.x),mix(c,d,f.x),f.y); }`;
 
 // The same, where WORLD has already declared uSize.
 const GROUND_HERE = GROUND.replace('uniform float uSize;', '');

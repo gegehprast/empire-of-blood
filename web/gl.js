@@ -168,7 +168,7 @@ function makePainter(canvas) {
     // Shadows.
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowBuf); gl.viewport(0, 0, SHADOW, SHADOW); gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.6, 3);
-    bind(P.depth, { uView: light, uTime: time, uBones: U.uBones }); drawModels(f.lists.filter(l => l[0] !== 51));
+    bind(P.depth, { uView: light, uTime: time, uSize: U.uSize, uHeights: U.uHeights, uBones: U.uBones }); drawModels(f.lists.filter(l => l[0] !== 51));
     gl.disable(gl.POLYGON_OFFSET_FILL);
     // The scene.
     gl.bindFramebuffer(gl.FRAMEBUFFER, screen.multi); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, plain ? 0 : 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);

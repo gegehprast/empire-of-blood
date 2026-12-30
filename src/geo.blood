@@ -87,6 +87,8 @@ pub const SCALE: f32 = 11.0
 pub const BARK: f32 = 12.0
 /// Raw stone, without the courses of a built wall.
 pub const ROCK: f32 = 13.0
+/// Blades of grass: rooted in the ground, they only sway at the tip.
+pub const BLADE: f32 = 14.0
 
 /// Numbers per vertex: place 3, normal 3, colour 3, surface, shade, bone, second bone, its weight.
 pub const STRIDE: u64 = 14
