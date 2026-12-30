@@ -41,6 +41,10 @@ from a file* brings them back without replacing any that are there. The land is
 made again from its seed, so a change to `src/land.blood` breaks old saves:
 raise `VERSION` in `src/save.blood` with it.
 
+## Deploy
+
+`docker-compose.yml` runs it on Dokploy: see [Deploying on Dokploy](docs/deploy.md).
+
 ## Version
 
 The version is on the title screen and in the pause menu. Its last number goes
@@ -71,7 +75,7 @@ The view is 2.5D: solid models and real shadows, seen from a fixed angle.
 The music is original, written for this game around a single theme, and all
 sounds are synthesised. No recordings or existing pieces are used.
 
-## Licences
+## Licence
 
-`web/fonts` holds IM Fell English by Igino Marini, under the
-[SIL Open Font License 1.1](https://openfontlicense.org/).
+[MIT](LICENSE), except the fonts: `web/fonts` holds IM Fell English by Igino
+Marini, under the [SIL Open Font License 1.1](web/fonts/OFL.txt).

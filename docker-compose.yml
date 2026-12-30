@@ -1,0 +1,8 @@
+# For Dokploy: see docs/deploy.md. Its Traefik handles HTTPS and reaches the
+# game on port 8080, so no port is published here.
+services:
+  game:
+    build: .
+    restart: unless-stopped
+    expose:
+      - "8080"
